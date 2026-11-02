@@ -20,7 +20,7 @@ Python runtimes, local model training and operations requiring Python are exclud
 
 ## Status and documentation
 
-Version **0.12.4** has a signed, optimized ARM64 Release APK of **25.67 MiB**. The source repository does not track APKs or private signing keys. Release artifacts and device verification are documented in [Android Release](docs/ANDROID_RELEASE.md); no app store submission is implied.
+Download the signed **v0.12.4 Android ARM64 APK (25.67 MiB)** from [GitHub Releases](https://github.com/Leskior/UtaiSynthesizerMobile/releases/tag/android-v0.12.4). The source repository does not track APKs or private signing keys. Release artifacts and device verification are documented in [Android Release](docs/ANDROID_RELEASE.md); no app store submission is implied.
 
 - [Chinese project overview](README.zh-CN.md)
 - [Mobile layouts, screenshots and gestures](docs/ANDROID_MOBILE_UI.md)

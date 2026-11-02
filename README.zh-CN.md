@@ -4,6 +4,8 @@
 
 项目是本地歌声合成与 AI 翻唱工作站：React / TypeScript 界面、Tauri Android 桥接、Rust 音频处理与 ONNX Runtime 推理。代码接入情况与设备验收分开记录，不将构建通过等同于全部功能可用。
 
+下载：[v0.12.4 Android ARM64 Release APK（25.67 MiB）](https://github.com/Leskior/UtaiSynthesizerMobile/releases/tag/android-v0.12.4)。已有 Debug 版的用户请先导出工程，跨签名不能直接覆盖安装。
+
 ## Android 范围
 
 - 保留钢琴卷帘、歌词与音高编辑、多轨音频、撤销重做、工程保存和恢复。

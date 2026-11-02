@@ -67,4 +67,4 @@ DPAPI 凭据与 Windows 账户/机器绑定，仅复制这两个文件不能保�
 
 本地构建证据：`D:\Desktop\temp_dir\_rt\android-release-production-build.log`、`android-release-logging-tests.log`、`android-releasecheck-logcat.txt`、`android-releasecheck-reinstall-logcat.txt`；设备导出 ZIP 为同目录 `utai-release-logs.zip`，截图为 `utai-release-*.png`。首个校验器因假定 Debug 资源路径而报错，调整为读取 Release 资源表和像素校验后通过。
 
-当前已生成签名 APK，**尚未上传 GitHub/应用商店，也未替维护者完成可迁移私钥备份**。对外发布时提供对应 Android 源码与许可证；真机性能、后台/锁屏及完整功能回归仍有前述边界。
+此处为本地构建时的验证记录。GitHub 发布入口为 [Android v0.12.4](https://github.com/Leskior/UtaiSynthesizerMobile/releases/tag/android-v0.12.4)，发布说明见 [版本记录](releases/v0.12.4.md)，附件包含同一 APK、校验文件、公开签名报告和许可证，源码由对应标签提供。Mobile 使用 `android-v0.12.4` 标签，避免与保留的上游桌面版 `v0.12.4` 混淆。尚未提交应用商店，也未替维护者完成可迁移私钥备份；真机性能、后台/锁屏及完整功能回归仍有前述边界。
