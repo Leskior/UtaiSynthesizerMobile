@@ -123,13 +123,16 @@ interface PaletteItemProps {
 }
 
 function PaletteItem({ type, label, icon, color, extraParams, onAdd, onDrag }: PaletteItemProps) {
+  const pointerType = useRef("mouse");
   return (
     <div
       className="palette-node"
       role="button"
       tabIndex={0}
       onClick={() => onAdd(type, label, extraParams)}
-      onMouseDown={(e) => { if (e.button === 0) onDrag(e, type, label, extraParams); }}
+      onPointerDown={e => { pointerType.current = e.pointerType; }}
+      onMouseDown={(e) => { if (e.button === 0 && pointerType.current !== "touch") onDrag(e, type, label, extraParams); }}
+      onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onAdd(type, label, extraParams); } }}
       style={{ "--node-color": color } as React.CSSProperties}
     >
       <span className="palette-node-icon">[{icon}]</span>

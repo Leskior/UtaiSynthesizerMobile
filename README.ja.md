@@ -1,5 +1,7 @@
 # UtaiSynthesizer
 
+> このリポジトリは Android arm64-v8a 専用の UtaiSynthesizer Mobile です。現在の仕様・ビルド手順は [English](README.md) / [简体中文](README.zh-CN.md) を参照してください。以下は上流デスクトップ版の参考資料です。
+
 [English](README.md) | [简体中文](README.zh-CN.md) | **日本語**
 
 [![Release](https://img.shields.io/github/v/release/yasoukyoku/UtaiSynthesizer)](https://github.com/yasoukyoku/UtaiSynthesizer/releases)

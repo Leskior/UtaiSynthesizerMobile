@@ -297,6 +297,7 @@ pub async fn check_model_exists(
 /// The zip write runs off the async executor (spawn_blocking) — models are 10s–100s of MB.
 #[tauri::command]
 pub async fn export_model(
+    app: tauri::AppHandle,
     state: State<'_, Arc<AppState>>,
     name: String,
     model_type: String,
@@ -320,50 +321,38 @@ pub async fn export_model(
         .models
         .get_by_type(&name, &mt)
         .ok_or_else(|| "EXPORT_MODEL_NOT_FOUND".to_string())?;
-    let dest = PathBuf::from(&dest_path);
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::models::write_model_package(&entry, &model_type, &dest)
+    // [utai-android-saf] `write_model_package` builds the archive beside `dest` and renames it
+    // into place, which a `content://` URI cannot support. Stage a real file, then copy the
+    // finished package into whatever the user picked.
+    let saf = crate::util::is_content_uri(&dest_path);
+    let dest = if saf {
+        std::env::temp_dir().join(format!(
+            "utai_model_{}_{}.zip",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ))
+    } else {
+        PathBuf::from(&dest_path)
+    };
+    let staged = dest.clone();
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        crate::models::write_model_package(&entry, &model_type, &staged)
     })
     .await
-    .map_err(|e| format!("EXPORT_FAILED: task join: {e}"))?
-}
-
-/// S167: resolve an INSTALLED model back to a live training checkpoint through the projects'
-/// export ledgers. The registry keeps no provenance — installed voices are ONNX, and the
-/// community `.pth` cannot be reconstructed from them — so the ledger row
-/// (`ExportedModel { name, model_type, from_ckpt_rel, .. }`) is the only honest bridge.
-/// Newest matching live row whose checkpoint still exists wins. Returns the checkpoint path and
-/// the row's backend string (the family carrier — a "sovits_v2" row installs as SoVits but its
-/// family dispatch differs from "rvc").
-fn resolve_community_source(
-    data_dir: &Path,
-    name: &str,
-    model_type: &str,
-) -> Option<(PathBuf, String)> {
-    let want = parse_voice_type(model_type)?;
-    let mut best: Option<(u64, PathBuf, String)> = None;
-    for meta in crate::training::tproject::list_projects(data_dir) {
-        let proj = crate::training::tproject::project_dir(data_dir, &meta.id);
-        for row in &meta.exported {
-            if row.name != name || !row.source_live() {
-                continue;
-            }
-            if parse_voice_type(&row.model_type) != Some(want.clone()) {
-                continue;
-            }
-            let ckpt = proj.join(&row.from_ckpt_rel);
-            if !ckpt.is_file() {
-                continue;
-            }
-            if best.as_ref().is_none_or(|(at, _, _)| row.at_ms > *at) {
-                best = Some((row.at_ms, ckpt, row.model_type.clone()));
-            }
-        }
+    .map_err(|e| format!("EXPORT_FAILED: task join: {e}"))??;
+    if saf {
+        let copied = crate::util::copy_file_to_dest(&app, &dest, &dest_path);
+        let _ = std::fs::remove_file(&dest);
+        copied.map_err(|e| format!("EXPORT_FAILED: {e}"))?;
+        return Ok(crate::models::ExportOutcome { file: dest_path, included: outcome.included });
     }
-    best.map(|(_, p, mt)| (p, mt))
+    Ok(outcome)
 }
 
-/// S167: does an installed model have a live training-side source for community export?
+/// Does an installed model retain original weights for a native copy-only community export?
 /// Drives the enabled/disabled state of the「community format」choice in the manager's
 /// export flow — the honest answer is often "no" (imported packages carry no `.pth`).
 #[tauri::command]
@@ -375,11 +364,6 @@ pub async fn has_community_source(
     if model_type == "vocoder" || parse_voice_type(&model_type).is_none() {
         return Ok(false);
     }
-    let data_dir = crate::commands::training::data_root(&state);
-    if resolve_community_source(&data_dir, &name, &model_type).is_some() {
-        return Ok(true);
-    }
-    // S167c: the retained import source beside the ONNX (v0.12+ imports keep it)
     let Some(mt) = parse_voice_type(&model_type) else { return Ok(false) };
     let Some(entry) = state.models.get_by_type(&name, &mt) else { return Ok(false) };
     Ok(match retained_community_source(&entry.path) {
@@ -388,13 +372,11 @@ pub async fn has_community_source(
     })
 }
 
-/// S167: export an INSTALLED model in the COMMUNITY-standard format — plain files into a
-/// user-picked folder, no zip (user 2026-08-31). The `.pth` is resolved through the training
-/// export ledger (see [`resolve_community_source`]); the file set itself comes from the same
-/// shared builder as the training page (`training::community_export_files` — ONE contract).
-/// Vocoder rows are refused: our fine-tuned NSF-HiFiGAN snapshots have no community standard.
+/// Copy retained source weights (and the required SoVITS config) to the selected document tree.
+/// RVC exports the checkpoint alone; NPY remains in the UTAI ZIP, with no Python FAISS build.
 #[tauri::command]
 pub async fn export_model_community(
+    app: tauri::AppHandle,
     state: State<'_, Arc<AppState>>,
     name: String,
     model_type: String,
@@ -413,61 +395,43 @@ pub async fn export_model_community(
         .models
         .get_by_type(&name, &mt)
         .ok_or_else(|| "EXPORT_MODEL_NOT_FOUND".to_string())?;
-    let dest = PathBuf::from(&dest_dir);
+    let tree = crate::util::is_content_uri(&dest_dir);
+    let scratch = if tree { Some(super::files::ExportScratch::new(&state.cache_dir)?) } else { None };
+    let dest = scratch.as_ref().map(|s| s.0.clone()).unwrap_or_else(|| PathBuf::from(&dest_dir));
     if !dest.is_dir() {
         return Err("EXPORT_COMMUNITY_DEST_MISSING".to_string());
     }
-    let data_dir = crate::commands::training::data_root(&state);
-    let (ckpt, family, feat, cfg) = match resolve_community_source(&data_dir, &name, &model_type) {
-        Some((ckpt, backend)) => {
-            let ckpt = ckpt
-                .canonicalize()
-                .map_err(|e| format!("EXPORT_COMMUNITY_CKPT_MISSING: {e}"))?;
-            let family = crate::training::backend_family(&backend).to_string();
-            let (feat, cfg) = crate::commands::training::community_run_assets(&family, &ckpt)?;
-            (ckpt, family, feat, cfg)
-        }
-        None => {
-            // S167c: fall back to the RETAINED import source (`<stem>.src.*` beside the ONNX —
-            // v0.12 imports keep it exactly for this; older imports have none ⇒ honest refusal,
-            // one re-import unlocks it).
-            let (ckpt, cfg) = retained_community_source(&entry.path)
-                .ok_or_else(|| "EXPORT_COMMUNITY_NO_SOURCE".to_string())?;
-            let family = match mt {
-                ModelType::Rvc => "rvc",
-                ModelType::SoVits => "sovits",
-                _ => return Err("EXPORT_COMMUNITY_UNSUPPORTED".to_string()),
-            };
-            if matches!(mt, ModelType::SoVits) && cfg.is_none() {
-                return Err("EXPORT_COMMUNITY_NO_SOURCE".to_string());
-            }
-            let feat = if matches!(mt, ModelType::Rvc) {
-                let npy = entry.path.with_extension("npy");
-                npy.is_file().then_some(npy)
-            } else {
-                None
-            };
-            (ckpt, family.to_string(), feat, cfg)
-        }
-    };
+    let (ckpt, cfg) = retained_community_source(&entry.path)
+        .ok_or("EXPORT_COMMUNITY_NO_SOURCE")?;
     let out_name = crate::models::sanitize_file_stem(name.trim());
-    if out_name.is_empty() {
-        return Err("TRAINING_NAME_EMPTY".to_string());
+    if out_name.is_empty() { return Err("TRAINING_NAME_EMPTY".into()); }
+    let mut sources = vec![(ckpt, format!("{out_name}.pth"))];
+    match mt {
+        ModelType::SoVits => sources.push((cfg.ok_or("EXPORT_COMMUNITY_NO_CONFIG")?, "config.json".into())),
+        // An existing NPY matrix remains available in the UTAI ZIP. Building a community
+        // FAISS .index requires Python and is deliberately omitted from this plain export.
+        ModelType::Rvc => {},
+        _ => return Err("EXPORT_COMMUNITY_UNSUPPORTED".into()),
     }
-    // Same interlock as export_model: the faiss index build runs under the converter role, and
-    // holding the slot keeps a concurrent delete/REPLACE from pulling files mid-export.
-    let _convert = state.acquire_convert_slot()?;
-    crate::commands::training::community_export_files(
-        state.app_dir.clone(),
-        state.cache_dir.clone(),
-        &family,
-        ckpt,
-        &out_name,
-        dest,
-        feat,
-        cfg,
-    )
-    .await
+    let _task = state.acquire_convert_slot()?;
+    let files = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<String>, String> {
+        let mut created = Vec::new();
+        for (source, leaf) in sources {
+            let target = dest.join(leaf);
+            let result = (|| -> std::io::Result<()> {
+                let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&target)?;
+                created.push(target.clone());
+                std::io::copy(&mut std::fs::File::open(source)?, &mut output)?;
+                output.sync_all()
+            })();
+            if let Err(e) = result {
+                for path in created { let _ = std::fs::remove_file(path); }
+                return Err(format!("EXPORT_COMMUNITY_COPY: {e}"));
+            }
+        }
+        Ok(created.into_iter().map(|p| p.to_string_lossy().to_string()).collect())
+    }).await.map_err(|e| format!("EXPORT_COMMUNITY_TASK: {e}"))??;
+    if tree { crate::android_files::publish_tree(&app, &dest_dir, files).await } else { Ok(files) }
 }
 
 /// S167c: the import-retained community source beside the installed ONNX — `<stem>.src.pth`
@@ -487,41 +451,6 @@ fn retained_community_source(onnx_path: &Path) -> Option<(PathBuf, Option<PathBu
 #[cfg(test)]
 mod community_source_tests {
     use super::*;
-
-    /// The resolver's four gates, each proven on a real on-disk ledger: name+type match,
-    /// `source_live`, the checkpoint file existing, and newest-at_ms-wins.
-    #[test]
-    fn resolver_finds_only_live_matching_rows_with_existing_ckpts() {
-        let root = std::env::temp_dir().join(format!("utai_commsrc_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let proj = root.join("training").join("p1_aaaabbbb");
-        std::fs::create_dir_all(proj.join("rvc").join("weights")).unwrap();
-        std::fs::write(proj.join("rvc").join("weights").join("m_e14_s147.pth"), b"x").unwrap();
-        std::fs::write(proj.join("rvc").join("weights").join("m_e20_s200.pth"), b"y").unwrap();
-        std::fs::write(
-            proj.join("project.json"),
-            r#"{"id":"p1_aaaabbbb","name":"p","exported":[
-                {"name":"m","model_type":"rvc","from_ckpt_rel":"rvc/weights/m_e14_s147.pth","at_ms":9},
-                {"name":"m","model_type":"rvc","from_ckpt_rel":"rvc/weights/m_e20_s200.pth","at_ms":20},
-                {"name":"m","model_type":"rvc","from_ckpt_rel":"rvc/weights/gone.pth","at_ms":99},
-                {"name":"dead","model_type":"rvc","from_ckpt_rel":"rvc/weights/m_e14_s147.pth","at_ms":5,"source_deleted_ms":7},
-                {"name":"m","model_type":"sovits","from_ckpt_rel":"rvc/weights/m_e14_s147.pth","at_ms":50}
-            ]}"#,
-        )
-        .unwrap();
-
-        // newest LIVE row whose file exists wins — at_ms 99 points at a missing file and must lose
-        let got = resolve_community_source(&root, "m", "rvc").expect("live rvc row");
-        assert!(got.0.ends_with("m_e20_s200.pth"), "newest existing wins, got {:?}", got.0);
-        assert_eq!(got.1, "rvc");
-        // the sovits row for "m" resolves through the type table, not the raw string
-        assert!(resolve_community_source(&root, "m", "sovits").is_some());
-        // a tombstoned row must not resolve
-        assert!(resolve_community_source(&root, "dead", "rvc").is_none());
-        // vocoder / unknown types never resolve
-        assert!(resolve_community_source(&root, "m", "vocoder").is_none());
-        let _ = std::fs::remove_dir_all(&root);
-    }
 
     /// S167c: the retained-source fallback — `<stem>.src.*` beside the ONNX, SoVITS gated on
     /// its retained config (a `.pth` without the config it was converted with is not the

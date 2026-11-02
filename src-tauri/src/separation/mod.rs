@@ -1,4 +1,5 @@
 pub mod pipeline;
+pub mod native_mdx;
 // stft moved to the utai-dsp sub-crate (dev opt-3); re-export keeps the public path
 // `utai_lib::separation::stft::*` (tests) working unchanged.
 pub use utai_dsp::stft;

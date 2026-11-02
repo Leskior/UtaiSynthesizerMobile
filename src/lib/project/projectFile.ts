@@ -1,5 +1,5 @@
-import { save as saveDialog, open as openDialog } from "@tauri-apps/plugin-dialog";
-import { invoke } from "@tauri-apps/api/core";
+import { saveTarget, openSource, writableDocument, destFileName } from "../fileDialog";
+import { invoke } from "../invoke";
 import i18n from "../../i18n";
 import { useProjectStore } from "../../store/project";
 import { useAppStore } from "../../store/app";
@@ -63,7 +63,7 @@ async function confirmDiscardIfDirty(): Promise<boolean> {
 
 /** Folder name (minus the .usp suffix) → project display name. */
 function deriveName(dir: string): string {
-  const bn = dir.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() ?? "Untitled";
+  const bn = destFileName(dir.replace(/\/+$/, "")) || "Untitled";
   return bn.replace(/\.usp$/i, "") || "Untitled";
 }
 
@@ -163,13 +163,12 @@ export async function openProjectFile(): Promise<void> {
   busy = true;
   try {
     if (!(await confirmDiscardIfDirty())) return;
-    const sel = await openDialog({
+    const sel = await openSource({
       title: t("project.openTitle"),
-      directory: false,
-      multiple: false,
       filters: [{ name: "UtaiSynthesizer Project", extensions: ["usp"] }],
+      preserveUri: true,
     });
-    if (!sel || typeof sel !== "string") return;
+    if (!sel) return;
     // Extract the archive (to a work dir) BEFORE tearing down the current project, so a bad/missing
     // archive leaves the open project intact.
     const opened = await invoke<{ work_dir: string; project_json: string }>("open_project_archive", { uspPath: sel });
@@ -221,7 +220,10 @@ export async function saveProjectFile(): Promise<boolean> {
   if (!fp) return saveProjectFileAs();
   // If the saved archive no longer exists (the user deleted/moved it), don't silently re-create it at
   // the old path — prompt for a new location via Save As.
-  if (!(await invoke<boolean>("path_exists", { path: fp }))) return saveProjectFileAs();
+  const accessible = fp.startsWith("content://")
+    ? await writableDocument(fp).catch(() => false)
+    : await invoke<boolean>("path_exists", { path: fp });
+  if (!accessible) return saveProjectFileAs();
   busy = true;
   try {
     return await writeArchive(fp, false);
@@ -239,9 +241,9 @@ export async function saveProjectFileAs(): Promise<boolean> {
   busy = true;
   try {
     const name = useProjectStore.getState().name || "Untitled";
-    const uspPath = await saveDialog({
+    const uspPath = await saveTarget({
       title: t("project.saveAsTitle"),
-      defaultPath: `${name}.usp`,
+      defaultName: `${name}.usp`,
       filters: [{ name: "UtaiSynthesizer Project", extensions: ["usp"] }],
     });
     if (!uspPath) return false;

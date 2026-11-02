@@ -15,7 +15,7 @@
 // Take=确定性唱法版本(相位=phaseForTake(take,noteId) 纯函数,替代随机 Retake 抽奖;
 // 模型本身不预测 phase)。Phase B(CVAE)落地后 Expressiveness 升级为真采样温度。
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../invoke";
 import type { Note, NoteTransition, VocalTrackParams } from "../../types/project";
 import { ticksToMs } from "../audio/laneOps";
 import { isSilentLyric, vocalTokens } from "../vocalNotes";

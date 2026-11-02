@@ -1,3 +1,4 @@
+import { withActionLog } from "../lib/actionLog";
 import { create } from "zustand";
 import { useProjectStore } from "./project";
 import { useAppStore } from "./app";
@@ -544,7 +545,7 @@ function syncFlags() {
   useHistoryStore.setState({ canUndo: past.length > 0, canRedo: future.length > 0 });
 }
 
-export const useHistoryStore = create<HistoryState>(() => ({
+export const useHistoryStore = create<HistoryState>(withActionLog<HistoryState>("history", () => ({
   canUndo: false,
   canRedo: false,
 
@@ -629,7 +630,7 @@ export const useHistoryStore = create<HistoryState>(() => ({
   markSaved: () => {
     savedSig = currentSig();
   },
-}));
+})));
 
 // --- Undo SCOPE routing (FOCUS-based) --------------------------------------
 // The per-segment workflow editor registers its modal-local node-graph undo here while mounted. But

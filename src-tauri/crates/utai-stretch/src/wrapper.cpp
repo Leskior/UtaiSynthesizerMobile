@@ -18,6 +18,10 @@
 // Interleaved f32 in/out; channels are deinterleaved here because the engine's templated IO
 // indexes buffers[channel][sample].
 
+// [utai-hostbuild] The vendored signalsmith fft.h uses std::memcpy but does not include
+// <cstring>; MSVC gets it transitively, mingw's libstdc++ does not.
+#include <cstring>
+
 #include "signalsmith-stretch/signalsmith-stretch.h"
 
 #include <algorithm>

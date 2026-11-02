@@ -1,5 +1,6 @@
+import { withActionLog } from "../lib/actionLog";
 import { create } from "zustand";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/invoke";
 
 /**
  * Faithful TS mirror of Rust `ModelConfig` in src-tauri/src/models/mod.rs (the model's sidecar
@@ -92,7 +93,7 @@ interface VoiceModelStore {
   clearError: () => void;
 }
 
-export const useVoiceModelStore = create<VoiceModelStore>((set, get) => ({
+export const useVoiceModelStore = create<VoiceModelStore>(withActionLog("voice-models", (set, get) => ({
   models: { rvc: [], sovits: [], vocoder: [] },
   error: null,
   rangeTesting: {},
@@ -160,7 +161,7 @@ export const useVoiceModelStore = create<VoiceModelStore>((set, get) => ({
   },
 
   clearError: () => set({ error: null }),
-}));
+})));
 
 /**
  * Display version badge: RVC "v1"/"v2", SoVITS "4.0"/"4.1" — straight from the model json's

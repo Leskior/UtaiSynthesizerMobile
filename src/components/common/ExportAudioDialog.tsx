@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { invoke } from "@tauri-apps/api/core";
+import { destFileName, isAndroid, saveTarget } from "../../lib/fileDialog";
+import { invoke } from "../../lib/invoke";
 import { useTranslation } from "react-i18next";
 import { useProjectStore } from "../../store/project";
 import { useAppStore } from "../../store/app";
@@ -89,11 +89,14 @@ export function ExportAudioDialog({ onClose }: { onClose: () => void }) {
   const handleExport = async () => {
     if (busy || blocked) return;
     const base = (projectName || "export").replace(/[<>:"/\\|?*]/g, "_");
-    const outPath = await saveDialog({
+    const outPath = await saveTarget({
       title: t("export.audioTitle"),
-      defaultPath: `${base}.${format}`,
+      defaultName: `${base}.${format}`,
       filters: [{ name: format.toUpperCase(), extensions: [format] }],
     });
+    // [utai-export-diag] Report the early bail the same way a failure is reported, so logcat shows
+    // a cancelled picker instead of an unexplained absence of activity.
+    if (isAndroid()) console.info(`[utai-export] picked=${outPath === null ? "null" : String(outPath)} busy=${busy} blocked=${blocked}`);
     if (!outPath || typeof outPath !== "string") return;
 
     setBusy(true);
@@ -107,15 +110,18 @@ export function ExportAudioDialog({ onClose }: { onClose: () => void }) {
         bitrateKbps: bitrate,
       };
       const res = await runAudioExport(params, setPhase, () => abortRef.current);
+      if (isAndroid()) console.info(`[utai-export] result cancelled=${res.cancelled} bytes=${res.fileBytes}`);
       if (res.cancelled) {
         useAppStore.getState().showToast(t("export.cancelled"), "info");
         return;
       }
-      const name = outPath.replace(/^.*[\\/]/, "");
+      const name = destFileName(outPath);
       useAppStore.getState().showToast(`${t("export.done")} · ${name}`, "success");
       if (res.peak > 1) useAppStore.getState().showToast(t("export.clipWarn"), "info");
       onClose();
     } catch (e) {
+      // [utai-export-diag] The toast is invisible to logcat; mirror its exact text.
+      if (isAndroid()) console.info(`[utai-export] FAILED ${String(e)}`);
       useAppStore.getState().showToast(exportErrorMessage(e, t), isBusyError(e) ? "info" : "error");
     } finally {
       setBusy(false);

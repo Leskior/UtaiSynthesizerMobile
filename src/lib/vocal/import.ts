@@ -6,8 +6,8 @@
 // removes it. Notes funnel through the store's applyNoteEdits (→ normalizeNotesArray), which clamps
 // tick≥0 / duration≥1 / pitch[0,127] / velocity — so we DON'T pre-clamp here.
 
-import { open } from "@tauri-apps/plugin-dialog";
-import { invoke } from "@tauri-apps/api/core";
+import { openSource } from "../fileDialog";
+import { invoke } from "../invoke";
 import i18n from "../../i18n";
 import type { Note } from "../../types/project";
 import { ZERO_TRANSITION } from "../vocalNotes";
@@ -82,13 +82,11 @@ export async function importScoreFile(): Promise<void> {
   if (busy) return;
   busy = true;
   try {
-    const sel = await open({
+    const sel = await openSource({
       title: t("menu.import"),
-      directory: false,
-      multiple: false,
       filters: [{ name: "Score", extensions: SCORE_EXTENSIONS }],
     });
-    if (!sel || typeof sel !== "string") return;
+    if (!sel) return;
 
     const score = await invoke<ImportedScore>("import_score_file", { path: sel });
     if (!score.tracks.length) {

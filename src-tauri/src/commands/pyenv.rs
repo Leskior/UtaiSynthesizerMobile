@@ -169,8 +169,8 @@ pub fn get_runtime_env_info() -> Result<RuntimeEnvInfo, String> {
 /// pyenv::training_interpreter (never a forked re-implementation).
 #[tauri::command]
 pub fn training_env_ready(state: State<'_, Arc<AppState>>) -> bool {
-    let py = pyenv::training_interpreter(&state.app_dir, false).python;
-    py != std::path::Path::new("python")
+    let _ = state;
+    false
 }
 
 /// S66 startup component check, converter twin of training_env_ready: TRUE when a REAL
@@ -179,7 +179,8 @@ pub fn training_env_ready(state: State<'_, Arc<AppState>>) -> bool {
 /// offers the runtime download up front. Mirrors resolution by CALLING pyenv::converter_python.
 #[tauri::command]
 pub fn converter_env_ready(state: State<'_, Arc<AppState>>) -> bool {
-    pyenv::converter_python(&state.app_dir) != std::path::Path::new("python")
+    let _ = state;
+    false
 }
 
 #[tauri::command]

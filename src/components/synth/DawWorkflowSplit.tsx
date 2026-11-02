@@ -6,6 +6,10 @@ import { useAppStore } from "../../store/app";
 import { useProjectStore } from "../../store/project";
 import { saveSetting } from "../../lib/settings";
 import "./DawWorkflowSplit.css";
+import { Toolbar } from "./Toolbar";
+import { useWorkspaceLayout } from "../../lib/useWorkspaceLayout";
+import { useWorkspaceStore } from "../../store/workspace";
+import { WorkspaceWelcome } from "./WorkspaceWelcome";
 
 // SynthV/OpenUTAU-style vertical split: the track arrangement (DawView) on top, and ONE per-segment editor
 // docked as a RESIZABLE bottom panel — the node workflow editor (audioClip segment) OR the ② vocal
@@ -18,6 +22,9 @@ const MIN_TRACKS = 120; // the track area never smaller than this
 const DIVIDER_H = 6;
 
 export function DawWorkflowSplit() {
+  const layout = useWorkspaceLayout();
+  const view = useWorkspaceStore(s => s.view);
+  const setView = useWorkspaceStore(s => s.setView);
   const workflowSegmentId = useAppStore((s) => s.workflowSegmentId);
   const vocalSegmentId = useAppStore((s) => s.vocalSegmentId);
   const closeWorkflow = useAppStore((s) => s.closeWorkflow);
@@ -36,6 +43,8 @@ export function DawWorkflowSplit() {
   const panelOpen = workflowSegmentId != null || vocalSegmentId != null;
   const panelHeight = isVocal ? vocalPanelHeight : workflowPanelHeight;
   const setPanelHeight = isVocal ? setVocalPanelHeight : setWorkflowPanelHeight;
+
+  useEffect(() => { if (panelOpen) setView("editor"); }, [workflowSegmentId, vocalSegmentId, setView, panelOpen]);
 
   // Close a docked editor if its segment vanishes out from under it (deleting it / its track / a load).
   useEffect(() => {
@@ -90,8 +99,11 @@ export function DawWorkflowSplit() {
   );
 
   return (
+    <div className={`daw-workspace${layout.singlePane ? " single-pane" : ""}`} data-view={view}>
+      <Toolbar />
     <div className={`daw-split pane-${activePane}${panelOpen ? " panel-open" : ""}`} ref={splitRef}>
       <DawView />
+      {!panelOpen && view === "editor" && <WorkspaceWelcome editor />}
       {panelOpen && (
         <>
           <div
@@ -104,12 +116,13 @@ export function DawWorkflowSplit() {
           />
           {/* key={segmentId}: switching segments REMOUNTS the editor so its view/undo/save scope reset. */}
           {isVocal ? (
-            <VocalEditor key={vocalSegmentId} segmentId={vocalSegmentId!} onClose={closeVocalEditor} style={{ height: effectiveHeight }} />
+            <VocalEditor key={vocalSegmentId} segmentId={vocalSegmentId!} onClose={() => { closeVocalEditor(); setView("arrange"); }} style={{ height: effectiveHeight }} />
           ) : (
-            <WorkflowEditor key={workflowSegmentId} segmentId={workflowSegmentId!} onClose={closeWorkflow} style={{ height: effectiveHeight }} />
+            <WorkflowEditor key={workflowSegmentId} segmentId={workflowSegmentId!} onClose={() => { closeWorkflow(); setView("arrange"); }} style={{ height: effectiveHeight }} />
           )}
         </>
       )}
+    </div>
     </div>
   );
 }

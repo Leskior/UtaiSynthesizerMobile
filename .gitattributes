@@ -1,0 +1,5 @@
+# Dictionary hashes identify the exact bytes embedded in the Android APK.
+data/dictionaries/*.tsv -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+
+# Android build scripts run under MSYS2/Linux shells.
+*.sh text eol=lf

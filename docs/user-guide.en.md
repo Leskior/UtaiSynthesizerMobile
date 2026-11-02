@@ -1,3 +1,7 @@
+> Upstream desktop reference; training, Python, CUDA, tray and desktop update instructions do not apply to this Android fork. See the [Android guide](user-guide.zh-CN.md).
+
+Android uses bottom navigation in portrait and a navigation rail in landscape. Switch between Arrange, Edit, Library and More; use the hand tool to pan and pinch, and the pen to write notes. Singer parameters and grid settings open on demand. See the [mobile UI guide and screenshots](ANDROID_MOBILE_UI.md).
+
 # UtaiSynthesizer User Guide
 
 > A singing-voice workstation for Windows: write a score and hear it sung, make AI covers, separate vocals, and train models locally — all inside one app.

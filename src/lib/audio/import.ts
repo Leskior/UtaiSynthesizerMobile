@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../invoke";
 import * as playback from "./playback";
 import { flooredDurationTicks } from "./laneOps";
 import type { Segment } from "../../types/project";

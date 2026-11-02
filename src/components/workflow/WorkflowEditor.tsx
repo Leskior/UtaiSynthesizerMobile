@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../../lib/invoke";
 import { flushAutosaveNow } from "../../lib/project/autosave";
 import {
   ReactFlow,
@@ -41,6 +41,8 @@ import { logToBackend } from "../../lib/log";
 import { clearBufferCache, loadAudioBuffer } from "../../lib/audio/playback";
 import { ContextMenu, type MenuItem } from "../common/ContextMenu";
 import { useTranslation } from "react-i18next";
+import { Icon } from "../common/Icon";
+import { useWorkspaceLayout } from "../../lib/useWorkspaceLayout";
 import type { Workflow, WorkflowNode as WfNode, WorkflowConnection, WorkflowNodeType, ProcessedOutput } from "../../types/project";
 import "./WorkflowEditor.css";
 
@@ -175,7 +177,9 @@ const defaultNodes: Node[] = [
 ];
 
 export function WorkflowEditor({ segmentId, onClose, style }: Props) {
+  const layout = useWorkspaceLayout();
   const { t } = useTranslation();
+  const [paletteOpen, setPaletteOpen] = useState(false);
   // Narrow selectors (NOT the whole store): otherwise WorkflowEditor re-renders on every project-store
   // change incl. the playhead during playback → the reconcile effect churns at frame rate.
   const tracks = useProjectStore((s) => s.tracks);
@@ -224,7 +228,7 @@ export function WorkflowEditor({ segmentId, onClose, style }: Props) {
 
   const initialData = segment?.seg.workflow
     ? workflowToReactFlow(segment.seg.workflow)
-    : { nodes: defaultNodes, edges: [] as Edge[] };
+    : { nodes: layout.singlePane && layout.portrait ? defaultNodes.map((node, index) => ({ ...node, position: { x: 60, y: 60 + index * 260 } })) : defaultNodes, edges: [] as Edge[] };
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialData.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialData.edges);
@@ -396,16 +400,20 @@ export function WorkflowEditor({ segmentId, onClose, style }: Props) {
       // S62c: range extension is OPT-IN per node (user decision — the whole-render recolor
       // tradeoff must never be on by default). Absent key = OFF via DEFAULTS/serde false; a
       // pre-S62 node's explicitly-written `range_extend: true` keeps rendering extended.
+      const canvasRect = document.querySelector(".workflow-canvas")?.getBoundingClientRect();
+      const position = rfInstance && canvasRect
+        ? rfInstance.screenToFlowPosition({ x: canvasRect.left + Math.max(20, (canvasRect.width - 220) / 2), y: canvasRect.top + 60 })
+        : { x: 300, y: 150 };
       const newNode: Node = {
         id,
         type,
-        position: { x: 300 + Math.random() * 100, y: 150 + Math.random() * 100 },
+        position,
         data: { label, params: defaultParams },
         zIndex: nodeCounter + 100,
       };
       setNodes((nds) => [...nds, newNode]);
     },
-    [setNodes],
+    [setNodes, rfInstance],
   );
 
   const onDropNode = useCallback(
@@ -950,9 +958,10 @@ export function WorkflowEditor({ segmentId, onClose, style }: Props) {
   const isRunning = effExec?.status === "running";
 
   return (
-    <div className="workflow-editor" style={style} onPointerDownCapture={focusEditor} onFocusCapture={focusEditor}>
+    <div className={`workflow-editor${paletteOpen ? " palette-open" : ""}`} style={style} onPointerDownCapture={focusEditor} onFocusCapture={focusEditor}>
       <div className="workflow-header">
         <div className="workflow-header-left">
+          <button className="mobile-palette-toggle" aria-expanded={paletteOpen} onClick={() => setPaletteOpen(!paletteOpen)}><Icon name="plus" size={16} />{t("mobile.nodes")}</button>
           <button className="workflow-close" onClick={onClose}>
             x
           </button>
@@ -990,7 +999,7 @@ export function WorkflowEditor({ segmentId, onClose, style }: Props) {
         </div>
       </div>
       <div className="workflow-body">
-        <NodePalette onAddNode={onAddNode} onDropNode={onDropNode} />
+        <NodePalette onAddNode={(...args) => { onAddNode(...args); setPaletteOpen(false); }} onDropNode={onDropNode} />
         <div className="workflow-canvas">
           <ReactFlow
             nodes={nodes}
@@ -1009,6 +1018,8 @@ export function WorkflowEditor({ segmentId, onClose, style }: Props) {
             onInit={setRfInstance}
             nodeTypes={nodeTypes}
             fitView
+            fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
+            connectOnClick
             // S66 手感: a dragged wire END snaps to the nearest port within this radius —
             // the pickup end is covered by the handles' 24px ::after hit zone (CSS).
             connectionRadius={24}

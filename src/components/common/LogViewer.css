@@ -35,6 +35,7 @@
   align-items: center;
   padding: var(--space-sm) var(--space-md);
   gap: var(--space-sm);
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -186,4 +187,6 @@
 .log-open-btn {
   flex-shrink: 0;
   margin-left: var(--space-sm);
+  padding: 5px 8px;
+  min-height: 30px;
 }

@@ -10,7 +10,7 @@
 // per-segment input signatures skip unchanged segments. The validation payload is built by the SHARED
 // buildScoreTriples (identical breath mapping + gap rests — a rest breaks a zh phrase window, so its
 // presence changes polyphone verdicts). Failures log only — the render path reports loudly on its own.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../invoke";
 import { useProjectStore, DEFAULT_VOCAL_PARAMS } from "../../store/project";
 import { useAppStore } from "../../store/app";
 import { buildScoreTriples } from "./vocalRender";

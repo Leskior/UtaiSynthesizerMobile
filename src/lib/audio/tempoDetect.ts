@@ -5,7 +5,7 @@
 // invalidates it. The correction transforms below are the DJ/Cubase affordance set (×2 / ÷2 /
 // downbeat nudge) — pure functions so they're unit-testable.
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../invoke";
 import { useProjectStore } from "../../store/project";
 import { useAudioStore } from "../../store/audio";
 import { useAppStore } from "../../store/app";

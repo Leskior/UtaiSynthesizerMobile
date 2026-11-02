@@ -1,3 +1,5 @@
+import { withActionLog } from "../lib/actionLog";
+import { useWorkspaceStore } from "./workspace";
 import { create } from "zustand";
 import { loadSetting, saveSetting } from "../lib/settings";
 
@@ -28,6 +30,16 @@ export interface ConfirmButton {
   /** Visual emphasis — "primary" = accent, "danger" = destructive; omit for a neutral button. */
   kind?: "primary" | "danger";
 }
+
+/** One row of an Android exchange-directory listing (mirrors Rust `ExchangeEntry` in
+ *  `src-tauri/src/commands/files.rs`). */
+export interface ExchangeEntry {
+  name: string;
+  path: string;
+  bytes: number;
+  modified: number;
+}
+
 
 /** Optional text-input mode for the confirm dialog (e.g. "new group" name prompt). When present, the
  *  PRIMARY button (and Enter) resolves with the TRIMMED input value instead of the button id; a
@@ -76,7 +88,6 @@ export interface MissingModelItem {
 }
 
 interface AppState {
-  trainingPageOpen: boolean;
   modelManagerOpen: boolean;
   logViewerOpen: boolean;
   settingsOpen: boolean;
@@ -189,17 +200,10 @@ interface AppState {
   banner: { message: string; kind: BannerKind; seq: number } | null;
   /** A pending styled confirm dialog (replaces the native `ask` popup). null = nothing shown. */
   confirm: ConfirmRequest | null;
-  /** S64 update flow: a new version found by update_check, shown by UpdateDialog. null = closed.
-   *  Opened from the startup auto-check AND Settings' manual check — hence store-level, not local. */
-  updateDialog: { version: string; currentVersion: string; notes: string | null } | null;
-  /** True while UpdateDialog is downloading/installing — the quit flows consult it (a busy update
-   *  must not be silently abandoned by tray-quit / window-X; audit S64). */
-  updateBusy: boolean;
   /** S66 pre-run model check: unconverted/missing models found by the workflow/vocal preflight,
    *  shown by MissingModelsDialog with per-item one-click actions. null = closed. */
   missingModels: MissingModelItem[] | null;
 
-  toggleTrainingPage: () => void;
   toggleModelManager: () => void;
   toggleLogViewer: () => void;
   setActiveTrack: (id: string | null) => void;
@@ -245,11 +249,8 @@ interface AppState {
   setVocalAliasHint: (segmentId: string, noteIds: string[] | null) => void;
   /** S60: publish/clear one lane group's MIDI-extraction job (null = done/cancelled). */
   setMidiExtracting: (key: string, v: { trackId: string; segId: string; group: string; jobIds: string[] } | null) => void;
-  openUpdateDialog: (info: { version: string; currentVersion: string; notes: string | null }) => void;
-  closeUpdateDialog: () => void;
   openMissingModels: (items: MissingModelItem[]) => void;
   closeMissingModels: () => void;
-  setUpdateBusy: (v: boolean) => void;
   showToast: (message: string, type?: "error" | "info" | "success") => void;
   dismissToast: (id: number) => void;
   showBanner: (message: string, kind: BannerKind) => void;
@@ -280,8 +281,7 @@ function verdictMapUpdate(
   return next;
 }
 
-export const useAppStore = create<AppState>((set, get) => ({
-  trainingPageOpen: false,
+export const useAppStore = create<AppState>(withActionLog("app", (set, get) => ({
   modelManagerOpen: false,
   logViewerOpen: false,
   settingsOpen: false,
@@ -316,12 +316,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   toasts: [],
   banner: null,
   confirm: null,
-  updateDialog: null,
   missingModels: null,
-  updateBusy: false,
 
-  toggleTrainingPage: () =>
-    set((s) => ({ trainingPageOpen: !s.trainingPageOpen })),
   toggleModelManager: () =>
     set((s) => ({ modelManagerOpen: !s.modelManagerOpen })),
   toggleLogViewer: () =>
@@ -370,9 +366,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearSelection: () => set({ selectedSegment: null, selectedSegments: [], selectedLane: null }),
   // Opening either bottom-dock editor closes the OTHER (the dock shows one at a time) so activePane, the
   // divider cue, and undo routing can never point at a hidden editor (§9.6 exclusivity).
-  openWorkflow: (segmentId) => set({ workflowSegmentId: segmentId, vocalSegmentId: null, activePane: "workflow" }),
+  openWorkflow: (segmentId) => {
+    useWorkspaceStore.getState().setView("editor");
+    set({ workflowSegmentId: segmentId, vocalSegmentId: null, activePane: "workflow" });
+  },
   closeWorkflow: () => set({ workflowSegmentId: null, activePane: "timeline" }),
-  openVocalEditor: (segmentId) => set({ vocalSegmentId: segmentId, workflowSegmentId: null, activePane: "vocal" }),
+  openVocalEditor: (segmentId) => {
+    useWorkspaceStore.getState().setView("editor");
+    set({ vocalSegmentId: segmentId, workflowSegmentId: null, activePane: "vocal" });
+  },
   closeVocalEditor: () => set({ vocalSegmentId: null, activePane: "timeline" }),
   requestLaneDetach: (segmentId, outputNodeId) => set({ pendingLaneDetach: { segmentId, outputNodeId } }),
   clearLaneDetach: () => set({ pendingLaneDetach: null }),
@@ -441,11 +443,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       return { midiExtracting: next };
     }),
-  openUpdateDialog: (info) => set({ updateDialog: info }),
-  closeUpdateDialog: () => set({ updateDialog: null }),
   openMissingModels: (items) => set({ missingModels: items }),
   closeMissingModels: () => set({ missingModels: null }),
-  setUpdateBusy: (v) => set({ updateBusy: v }),
   showToast: (message, type = "error") => {
     // monotonic id — Date.now() collides when two toasts fire in the same millisecond (e.g. the
     // auto-render batch reporting several failures back-to-back), making the first timeout dismiss both.
@@ -483,4 +482,4 @@ export const useAppStore = create<AppState>((set, get) => ({
         },
       });
     }),
-}));
+})));

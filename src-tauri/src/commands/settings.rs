@@ -2689,12 +2689,8 @@ pub fn bundled_integrity_report(state: State<'_, Arc<AppState>>) -> BundledInteg
     if !missing.is_empty() {
         tracing::warn!("bundled-file integrity: {} resource(s) missing/empty: {}", missing.len(), missing.join(", "));
     }
-    // "CUDA"/"DirectML" are the two bundled-layout outcomes init_ort_runtime records; anything
-    // else in a release build means the bundled ORT could not be used.
-    let ort_fallback = !matches!(
-        crate::ORT_LOADED_BUILD.get().map(|s| s.as_str()),
-        Some("CUDA") | Some("DirectML")
-    );
+    let ort_fallback = crate::ORT_LOADED_BUILD.get().map(|s| s.as_str())
+        != Some("android (libonnxruntime.so)");
     if ort_fallback {
         tracing::warn!(
             "bundled-file integrity: ORT loaded from a fallback source ({:?}) — bundled runtime unusable?",

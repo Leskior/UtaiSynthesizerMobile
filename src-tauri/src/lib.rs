@@ -4,6 +4,7 @@
 #![recursion_limit = "256"]
 
 pub mod audio;
+pub mod android_files;
 pub mod commands;
 pub mod crashlog;
 pub mod download;
@@ -26,6 +27,55 @@ use tauri::{Emitter, Manager};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::Layer;
+
+include!(concat!(env!("OUT_DIR"), "/utai_dict_embed.rs"));
+
+
+/// [utai-android-dicts] Android only: materialise the embedded stage1 dictionaries into
+/// `<app_dir>/data/dictionaries` so the rest of the boot (`sync_bundled_dictionaries`,
+/// `g2p::set_dict_dir`) sees the same layout a default desktop install has.
+///
+/// Content-hash compare, same predicate `sync_bundled_dictionaries` uses — a stale or
+/// absent file is refreshed, an identical one is left alone (18 MB of TSVs, once per boot).
+/// Never fails the boot: a write error is logged and the caller carries on.
+#[cfg(target_os = "android")]
+pub fn provision_bundled_dictionaries(app_dir: &std::path::Path) {
+    let dst_dir = app_dir.join("data").join("dictionaries");
+    if UTAI_DICT_FILES.is_empty() {
+        tracing::warn!("dictionary provision: no dictionaries were embedded at build time");
+        return;
+    }
+    if let Err(e) = std::fs::create_dir_all(&dst_dir) {
+        tracing::error!("dictionary provision: cannot create {}: {e}", dst_dir.display());
+        return;
+    }
+    let (mut written, mut kept) = (0usize, 0usize);
+    for (name, bytes) in UTAI_DICT_FILES {
+        let to = dst_dir.join(name);
+        if let Ok(existing) = std::fs::read(&to) {
+            if existing == *bytes {
+                kept += 1;
+                continue;
+            }
+        }
+        let tmp = to.with_extension("tsv.provisioning");
+        let ok = std::fs::write(&tmp, bytes).is_ok()
+            && crate::util::rename_with_retry(&tmp, &to, "dictionary provision").is_ok();
+        if ok {
+            written += 1;
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+            tracing::error!("dictionary provision: failed to write {}", to.display());
+        }
+    }
+    tracing::info!(
+        "dictionary provision: {} written, {} already current ({} files total) at {}",
+        written,
+        kept,
+        UTAI_DICT_FILES.len(),
+        dst_dir.display()
+    );
+}
 
 #[derive(thiserror::Error, Debug)]
 pub enum UtaiError {
@@ -56,6 +106,494 @@ impl serde::Serialize for UtaiError {
 }
 
 pub type Result<T> = std::result::Result<T, UtaiError>;
+
+// ---------------------------------------------------------------------------
+// [utai-android-modelsync] Android has no bundle.resources step and no adb, so the
+// inference model set cannot be pushed into the app sandbox from the host the way the
+// desktop installer does. The 应用宝 VM does expose one writable channel: the shared
+// folder that the guest mounts at /data/share (host side: ...\AndrowsData\app).
+//
+// On boot, if the minimal self-sing set is missing under <data>/models, copy it from
+// <SHARE>/utai-data/data/models when that path exists. Never fails the boot; every
+// file is copied to a temp name first and renamed, so a torn copy self-heals next boot.
+/// [utai-android-modelsync-complete] Single source for the model list, shared by the
+/// completeness probe and the copy loop so the two can never disagree.
+#[cfg(target_os = "android")]
+fn files_all() -> [(&'static str, &'static str); 18] {
+    [
+        ("auxiliary", "contentvec_256l9.onnx"),
+        ("auxiliary", "contentvec_768l12.onnx"),
+        ("auxiliary", "rmvpe_e2e.onnx"),
+        ("auxiliary", "rmvpe_mel_filters.npy"),
+        ("auxiliary", "nsf_hifigan.onnx"),
+        ("auxiliary", "nsf_hifigan.json"),
+        ("auxiliary", "nsf_hifigan_mel.npy"),
+        ("auxiliary", "score2cv_256.onnx"),
+        ("auxiliary", "score2cv_256.json"),
+        ("auxiliary", "score2cv_768.onnx"),
+        ("auxiliary", "score2cv_768.json"),
+        ("auxiliary", "NOTICE.txt"),
+        ("auxiliary", "NOTICE.zh-CN.txt"),
+        ("auxiliary", "autotune_a1.onnx"),
+        ("auxiliary", "autotune_a1.json"),
+        ("sovits", "teto_sovits_best.onnx"),
+        ("sovits", "teto_sovits_best.f0.onnx"),
+        ("sovits", "teto_sovits_best.json"),
+    ]
+}
+
+#[cfg(target_os = "android")]
+pub fn android_sync_models_from_share(data_dir: &std::path::Path) {
+    const SHARE: &str = "/data/share/utai-data/data/models";
+    let dst = data_dir.join("models");
+    // [utai-android-modelsync-complete] A single-file probe used to short-circuit here, which
+    // left a half-provisioned model dir permanently stuck (the startup dialog counts EVERY
+    // aux file, so one missing member keeps the app blocked). Probe completeness instead: skip
+    // only when the whole list is already present, otherwise the per-file `to.is_file()`
+    // check below fills in exactly the gaps.
+    let all_present = |dst: &std::path::Path| -> bool {
+        files_all()
+            .iter()
+            .all(|(sub, name)| dst.join(sub).join(name).is_file())
+    };
+    if all_present(&dst) {
+        return;
+    }
+    let src = std::path::Path::new(SHARE);
+    if !src.is_dir() {
+        tracing::info!("[modelsync] no shared model source at {SHARE}");
+        return;
+    }
+    // The full aux-inference pack, not just the self-sing minimum: `asset_pack_status`
+    // counts every AUX_FILES entry and the startup dialog hard-blocks on any missing one,
+    // so a partial copy leaves the app stuck behind "缺少必要组件".
+    let files: [(&str, &str); 18] = files_all();
+    let mut copied = 0usize;
+    let mut failed = 0usize;
+    for (sub, name) in files {
+        let from = src.join(sub).join(name);
+        if !from.is_file() {
+            tracing::warn!("[modelsync] missing in share: {}", from.display());
+            failed += 1;
+            continue;
+        }
+        let to_dir = dst.join(sub);
+        if let Err(e) = std::fs::create_dir_all(&to_dir) {
+            tracing::warn!("[modelsync] mkdir {} failed: {e}", to_dir.display());
+            failed += 1;
+            continue;
+        }
+        let to = to_dir.join(name);
+        if to.is_file() {
+            continue;
+        }
+        let tmp = to.with_extension("part");
+        match std::fs::copy(&from, &tmp) {
+            Ok(n) => match crate::util::rename_with_retry(&tmp, &to, "model sync") {
+                Ok(()) => {
+                    tracing::info!("[modelsync] copied {} ({} MB)", name, n / 1_048_576);
+                    copied += 1;
+                }
+                Err(e) => {
+                    tracing::warn!("[modelsync] rename {} failed: {e}", name);
+                    let _ = std::fs::remove_file(&tmp);
+                    failed += 1;
+                }
+            },
+            Err(e) => {
+                tracing::warn!("[modelsync] copy {} failed: {e}", name);
+                let _ = std::fs::remove_file(&tmp);
+                failed += 1;
+            }
+        }
+    }
+    tracing::info!("[modelsync] done: {} copied, {} failed", copied, failed);
+}
+
+// ---------------------------------------------------------------------------
+// [utai-android-selftest] On-device proof of the self-sing lane.
+//
+// Desktop can run `tests/score_render_e2e.rs`; Android cannot run cargo tests, so the
+// same chain (g2p -> score2cv -> SoVITS net_g) is driven here, once, right after boot,
+// whenever the minimal model subset is present under <data>/models. Writes
+// `<dir>/selftest.wav` and logs the same stats the desktop test asserts on.
+// Never fails the boot: a missing model set is reported and skipped.
+#[cfg(target_os = "android")]
+/// [utai-android-ffprobe] Prove the bundled ffmpeg CLI runs on device.
+///
+/// Export to flac/mp3/ogg/opus/m4a shells out to ffmpeg; if the binary cannot
+/// be exec'd those formats silently fail with EXPORT_FFMPEG_MISSING.  This
+/// logs the resolved path, the exit status of `-encoders`, and then performs a
+/// real 1-second encode so we learn whether encoding works, not just whether
+/// the process starts.
+#[cfg(target_os = "android")]
+pub fn android_ffmpeg_probe(cache: &std::path::Path) {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let Some(ff) = crate::audio::find_ffmpeg() else {
+        tracing::error!("ffmpeg probe: executable missing"); return;
+    };
+    let run = || -> std::result::Result<(), String> {
+        let mut input = std::fs::File::open(&ff).map_err(|e| e.to_string())?;
+        let mut hash = Sha256::new();
+        let mut block = [0u8; 65536];
+        loop { let n = input.read(&mut block).map_err(|e| e.to_string())?; if n == 0 { break; } hash.update(&block[..n]); }
+        let identity = format!("audio-v2-{}-{:x}", std::env::consts::ARCH, hash.finalize());
+        let root = cache.join("ffmpeg-validation");
+        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        let sentinel = root.join(format!("{identity}.passed"));
+        if sentinel.is_file() { tracing::info!("ffmpeg probe: verified {identity}"); return Ok(()); }
+        let scratch = root.join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&scratch).map_err(|e| e.to_string())?;
+        let result = (|| -> std::result::Result<(), String> {
+            let raw = scratch.join("tone.f32le");
+            let pcm: Vec<u8> = (0..44100).flat_map(|i| {
+                let sample = (i as f32 * 440.0 * std::f32::consts::TAU / 44100.0).sin() * 0.1;
+                sample.to_le_bytes().into_iter().chain(sample.to_le_bytes())
+            }).collect();
+            std::fs::write(&raw, pcm).map_err(|e| e.to_string())?;
+            for (ext, codec) in [("flac", "flac"), ("mp3", "libmp3lame"), ("ogg", "libvorbis"), ("opus", "libopus"), ("m4a", "aac")] {
+                let encoded = scratch.join(format!("tone.{ext}"));
+                let out = std::process::Command::new(&ff)
+                    .args(["-v", "error", "-y", "-f", "f32le", "-ar", "44100", "-ac", "2", "-i"])
+                    .arg(&raw).args(["-c:a", codec]).arg(&encoded).output().map_err(|e| e.to_string())?;
+                if !out.status.success() || encoded.metadata().map(|m| m.len()).unwrap_or(0) == 0 {
+                    return Err(format!("{ext} encode: {}", String::from_utf8_lossy(&out.stderr)));
+                }
+                let decoded = scratch.join(format!("{ext}.wav"));
+                let out = std::process::Command::new(&ff).args(["-v", "error", "-y", "-i"])
+                    .arg(&encoded).args(["-ar", "48000", "-acodec", "pcm_f32le", "-f", "wav"])
+                    .arg(&decoded).output().map_err(|e| e.to_string())?;
+                if !out.status.success() { return Err(format!("{ext} decode/resample: {}", String::from_utf8_lossy(&out.stderr))); }
+                let audio = crate::audio::load_wav(&decoded).map_err(|e| e.to_string())?;
+                let frames = audio.samples.len() / audio.channels.max(1) as usize;
+                if audio.sample_rate != 48000 || !(47000..=50000).contains(&frames)
+                    || audio.samples.iter().any(|v| !v.is_finite())
+                    || !audio.samples.iter().any(|v| v.abs() > 0.001) {
+                    return Err(format!("{ext}: invalid decoded audio"));
+                }
+                tracing::info!("ffmpeg probe: {ext} encode/decode/48k passed, frames={frames}");
+            }
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(&scratch);
+        result?;
+        std::fs::write(sentinel, identity.as_bytes()).map_err(|e| e.to_string())?;
+        Ok(())
+    };
+    if let Err(e) = run() { tracing::error!("ffmpeg probe FAILED (no success marker written): {e}"); }
+}
+
+pub fn android_selftest(dir: &std::path::Path) {
+    // `dir` is <data>/selftest, so its parent is the data root and the model set lives one
+    // level deeper, in <data>/models (same layout `setup()` hands to AppState::new).
+    let models = match dir.parent() {
+        Some(p) => p.join("models"),
+        None => return,
+    };
+    let aux = models.join(crate::models::AUX_DIR_NAME);
+    let voice_onnx = models.join("sovits").join("teto_sovits_best.onnx");
+    let required: Vec<std::path::PathBuf> = vec![
+        voice_onnx.clone(),
+        aux.join("score2cv_768.onnx"),
+        aux.join("contentvec_768l12.onnx"),
+        aux.join("rmvpe_e2e.onnx"),
+        aux.join("rmvpe_mel_filters.npy"),
+    ];
+    let missing: Vec<String> = required
+        .iter()
+        .filter(|p| !p.is_file())
+        .map(|p| p.display().to_string())
+        .collect();
+    if !missing.is_empty() {
+        tracing::info!("[selftest] skipped, model set incomplete: {:?}", missing);
+        return;
+    }
+
+    let dicts = models.parent().map(|d| d.join("dictionaries")).unwrap_or_default();
+    if dicts.is_dir() {
+        crate::inference::g2p::set_dict_dir(dicts.clone());
+    }
+
+    let _ = std::fs::create_dir_all(dir);
+    let out = dir.join("selftest.wav");
+
+    let t0 = std::time::Instant::now();
+    let mgr = crate::inference::InferenceManager::new();
+    mgr.engine.set_device(crate::inference::engine::DeviceConfig::Cpu);
+
+    let sidecar_text = match std::fs::read_to_string(voice_onnx.with_extension("json")) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!("[selftest] sidecar read failed: {e}");
+            return;
+        }
+    };
+    let sidecar: serde_json::Value = match serde_json::from_str(&sidecar_text) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!("[selftest] sidecar parse failed: {e}");
+            return;
+        }
+    };
+    let cfg: crate::models::ModelConfig = match serde_json::from_value(sidecar.clone()) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("[selftest] sidecar as ModelConfig failed: {e}");
+            return;
+        }
+    };
+    let dim = match cfg.resolved_features_dim() {
+        Ok(d) => d,
+        Err(e) => {
+            tracing::warn!("[selftest] features dim: {e}");
+            return;
+        }
+    };
+    tracing::info!("[selftest] features_dim = {}", dim);
+
+    if let Err(e) = mgr.load_voice(
+        "teto",
+        &voice_onnx,
+        crate::inference::VoiceBackendType::SoVits,
+        44100,
+        None,
+    ) {
+        tracing::warn!("[selftest] load_voice failed: {e}");
+        return;
+    }
+    let handle = match mgr.voice_handle("teto") {
+        Ok(h) => h,
+        Err(e) => {
+            tracing::warn!("[selftest] voice_handle failed: {e}");
+            return;
+        }
+    };
+    tracing::info!("[selftest] voice loaded, sr = {}", handle.sample_rate);
+
+    let s2cv_sid = match mgr.ensure_aux_loaded_on(&aux.join("score2cv_768.onnx"), false) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!("[selftest] score2cv load failed: {e}");
+            return;
+        }
+    };
+    let cv_sid = match mgr.ensure_aux_loaded_on(&aux.join("contentvec_768l12.onnx"), false) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!("[selftest] contentvec load failed: {e}");
+            return;
+        }
+    };
+    let rmvpe_sid = match mgr.ensure_aux_loaded_on(&aux.join("rmvpe_e2e.onnx"), false) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!("[selftest] rmvpe load failed: {e}");
+            return;
+        }
+    };
+    let mel = match mgr.load_npy(&aux.join("rmvpe_mel_filters.npy")) {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::warn!("[selftest] mel filters load failed: {e}");
+            return;
+        }
+    };
+    tracing::info!("[selftest] sessions loaded in {:.2}s", t0.elapsed().as_secs_f32());
+
+    let hop_size = cfg.hop_size.unwrap_or(512) as usize;
+    let vol_embedding = cfg.vol_embedding.unwrap_or(false);
+    let noise_channels = sidecar
+        .get("noise")
+        .and_then(|v| v.get("rnd_input").or_else(|| v.get("noise_input")))
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.get(1))
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize)
+        .unwrap_or(192);
+    let min_frames = sidecar
+        .get("min_frames")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize)
+        .unwrap_or(6);
+    let feed_uv = sidecar
+        .get("inputs")
+        .and_then(|v| v.as_array())
+        .map(|l| l.iter().any(|v| v.as_str() == Some("uv")))
+        .unwrap_or(true);
+    let unit_interpolate_mode = cfg
+        .unit_interpolate_mode
+        .clone()
+        .unwrap_or_else(|| "left".to_string());
+
+    let model = crate::inference::sovits::SovitsModel {
+        engine: &mgr.engine,
+        voice_session: &handle.session_id,
+        contentvec_session: &cv_sid,
+        rmvpe_session: &rmvpe_sid,
+        mel_filters: mel.as_ref(),
+        cluster: None,
+        diffusion: None,
+        vocoder: None,
+        f0_predictor_session: None,
+        sample_rate: handle.sample_rate,
+        hop_size,
+        features_dim: dim,
+        vol_embedding,
+        phase_bins: None,
+        f0d_cond_channels: None,
+        feed_uv,
+        spk_mix: None,
+        unit_interpolate_mode,
+        noise_channels,
+        min_frames,
+    };
+
+    let lyrics = ["あ", "い", "う", "え", "お"];
+    let mut score: Vec<crate::inference::g2p::ScoreEvt> = Vec::new();
+    for (i, lyr) in lyrics.iter().enumerate() {
+        score.push(crate::inference::g2p::ScoreEvt {
+            lyric: lyr,
+            note_num: 60 + i as i64,
+            frames: 24,
+            lang: crate::inference::g2p::Lang::Ja,
+            phoneme_input: None,
+            phoneme_set: crate::inference::g2p_alias::PhonemeSet::from_wire(None),
+            es_dialect: crate::inference::g2p::EsDialect::from_wire(None),
+            phone_edit: None,
+        });
+    }
+    let total_frames: i64 = score.iter().map(|n| n.frames).sum();
+    tracing::info!(
+        "[selftest] score: {} notes, {} frames ({:.2}s)",
+        score.len(),
+        total_frames,
+        total_frames as f64 / 50.0
+    );
+
+    let options = crate::inference::SovitsOptions::default();
+    let shaping = crate::inference::score2svc::ScoreShaping::default();
+    let t1 = std::time::Instant::now();
+    let result = match crate::inference::score2svc::render_score_sovits(
+        &model,
+        &s2cv_sid,
+        &score,
+        dim,
+        0,
+        &crate::inference::g2p::GlobalDicts,
+        &options,
+        0.1,
+        shaping,
+        0,
+        0,
+        None,
+        None,
+        None,
+        &|| false,
+        &|_p| {},
+        None,
+    ) {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!("[selftest] render_score_sovits failed: {e}");
+            return;
+        }
+    };
+    tracing::info!("[selftest] rendered in {:.2}s", t1.elapsed().as_secs_f32());
+
+    let peak = result.audio.iter().map(|x| x.abs()).fold(0.0f32, f32::max);
+    let rms = (result.audio.iter().map(|&x| (x * x) as f64).sum::<f64>()
+        / result.audio.len().max(1) as f64)
+        .sqrt();
+    let nan = result.audio.iter().any(|x| x.is_nan());
+
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: result.sample_rate,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    match hound::WavWriter::create(&out, spec) {
+        Ok(mut w) => {
+            for &s in &result.audio {
+                let _ = w.write_sample(s);
+            }
+            let _ = w.finalize();
+            tracing::info!("[selftest] wrote {}", out.display());
+            // [utai-android-export] copy() trips SELinux setattr on the 9p share;
+            // plain write (create + write, no chmod) is allowed.
+            match std::fs::read(&out) {
+                Ok(bytes) => {
+                    let share = std::path::Path::new("/data/share/utai-data/selftest.wav");
+                    match std::fs::write(share, &bytes) {
+                        Ok(()) => tracing::info!(
+                            "[selftest] exported {} bytes to {}",
+                            bytes.len(),
+                            share.display()
+                        ),
+                        Err(e) => tracing::warn!("[selftest] export write failed: {e}"),
+                    }
+                }
+                Err(e) => tracing::warn!("[selftest] wav re-read failed: {e}"),
+            }
+            match std::fs::read(&out) {
+                Ok(bytes) => {
+                    const ALPH: &[u8; 64] =
+                        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                    let mut enc = Vec::with_capacity(bytes.len() * 4 / 3 + 8);
+                    for chunk in bytes.chunks(3) {
+                        let b0 = chunk[0] as u32;
+                        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+                        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+                        let n = (b0 << 16) | (b1 << 8) | b2;
+                        enc.push(ALPH[((n >> 18) & 63) as usize]);
+                        enc.push(ALPH[((n >> 12) & 63) as usize]);
+                        enc.push(if chunk.len() > 1 {
+                            ALPH[((n >> 6) & 63) as usize]
+                        } else {
+                            b'='
+                        });
+                        enc.push(if chunk.len() > 2 {
+                            ALPH[(n & 63) as usize]
+                        } else {
+                            b'='
+                        });
+                    }
+                    let text = String::from_utf8_lossy(&enc);
+                    let total = text.len().div_ceil(3000);
+                    for (i, part) in text.as_bytes().chunks(3000).enumerate() {
+                        eprintln!(
+                            "[wavb64] {}/{} {}",
+                            i + 1,
+                            total,
+                            String::from_utf8_lossy(part)
+                        );
+                    }
+                    eprintln!("[wavb64] END bytes={} b64={}", bytes.len(), text.len());
+                }
+                Err(e) => tracing::warn!("[selftest] wav re-read failed: {e}"),
+            }
+        }
+        Err(e) => tracing::warn!("[selftest] wav write failed: {e}"),
+    }
+    tracing::info!(
+        "[selftest] out: n={} sr={} peak={:.4} rms={:.4} nan={} pre_norm_peak={:?}",
+        result.audio.len(),
+        result.sample_rate,
+        peak,
+        rms,
+        nan,
+        result.pre_norm_peak
+    );
+    eprintln!(
+        "[utai-selftest] DONE n={} peak={:.4} rms={:.4} nan={} out={}",
+        result.audio.len(),
+        peak,
+        rms,
+        nan,
+        out.display()
+    );
+}
 
 pub struct AppState {
     pub inference: inference::InferenceManager,
@@ -301,6 +839,27 @@ pub(crate) fn ort_tag_is_cuda(tag: Option<&str>) -> bool {
 /// Picks CUDA or DirectML DLL based on user's saved device preference.
 /// pub so out-of-app harnesses (integration tests) can reuse the exact app init path.
 pub fn init_ort_runtime(app_dir: &std::path::Path) {
+    // [utai-android] ort: on Android the runtime ships as libonnxruntime.so inside the APK's
+    // nativeLibraryDir and the dynamic loader resolves it by soname -- there is no app_dir-relative
+    // DLL to probe, and `ort`'s own default (`libonnxruntime.so`) is exactly what we want.
+    #[cfg(target_os = "android")]
+    {
+        let _ = app_dir;
+        tracing::info!("Loading ORT from the Android native library dir (libonnxruntime.so)");
+        eprintln!("[utai-boot] ort: before init()");
+        let _env = ort::init().commit();
+        eprintln!("[utai-boot] ort: init() committed");
+        // [utai-android-quiet] `quiet_ort_logging()` calls `ort::environment::current()`, which is the
+        // call that actually CREATES the ORT environment (commit() only records the options). On
+        // Android that creation hangs before returning, stalling boot right here. Skip it: the only
+        // cost is ORT's verbose per-op logging staying enabled.
+        eprintln!("[utai-boot] ort: skipping quiet_ort_logging on android");
+        let _ = ORT_LOADED_BUILD.set("android (libonnxruntime.so)".to_string());
+        eprintln!("[utai-boot] ort: done");
+        return;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
     let dll_name = "onnxruntime.dll";
     let runtime_dir = app_dir.join("runtime").join("ort");
 
@@ -458,6 +1017,7 @@ pub fn init_ort_runtime(app_dir: &std::path::Path) {
     ort::init().commit();
     quiet_ort_logging();
     let _ = ORT_LOADED_BUILD.set("system PATH".to_string());
+    }
 }
 
 /// Silence ORT's per-op VERBOSE logging AT THE SOURCE. The `ort` crate's tracing bridge creates
@@ -691,6 +1251,7 @@ fn dir_mtime_and_size(dir: &std::path::Path) -> (std::time::SystemTime, u64) {
 /// Window-state flags shared by the plugin registration AND the pre-update-install flush
 /// (commands/update.rs — the updater exits via process::exit, skipping the plugin's own exit-time
 /// save; the two sites must never drift, S64 audit).
+#[cfg(desktop)]
 pub fn window_state_flags() -> tauri_plugin_window_state::StateFlags {
     tauri_plugin_window_state::StateFlags::all() & !tauri_plugin_window_state::StateFlags::VISIBLE
 }
@@ -928,6 +1489,7 @@ pub fn run() {
     // the daily file roll (LocalDailyFile — tracing-appender's own rolling::daily is
     // hardwired to UTC dates/boundaries). UTC is the honest fallback.
     let tz_offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    logging::set_log_offset(tz_offset);
     let mut file_appender =
         logging::LocalDailyFile::new(log_dir.clone(), logging::LOG_PREFIX, tz_offset);
     // S172: rolled logs had no retention at all — the writer appends forever and nothing
@@ -1045,22 +1607,44 @@ pub fn run() {
     // must not delay the window. Single source — get_hardware_info no longer logs it.
     std::thread::spawn(commands::settings::log_hardware_inventory);
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        // Exclude VISIBLE from restore so the plugin doesn't show() the window EARLY (before the frontend
-        // registers onCloseRequested) — that would re-open the startup close-race that visible:false closes.
-        // Size/position/maximized still restore; the frontend's show() (after the listener) is the sole reveal.
-        .plugin(
-            tauri_plugin_window_state::Builder::new()
-                .with_state_flags(window_state_flags())
-                .build(),
-        )
+    let builder = {
+        let b = tauri::Builder::default()
+            .plugin(android_files::init())
+            .plugin(tauri_plugin_dialog::init())
+            .plugin(tauri_plugin_fs::init())
+            .plugin(tauri_plugin_shell::init());
+        // Desktop-only plugins: the updater and window-state have no mobile counterpart.
+        // VISIBLE is excluded from restore so the plugin never show()s the window early, before
+        // the frontend registers onCloseRequested (size/position/maximized still restore; the
+        // frontend's show() after the listener is the sole reveal).
+        #[cfg(desktop)]
+        let b = b
+            .plugin(
+                tauri_plugin_window_state::Builder::new()
+                    .with_state_flags(window_state_flags())
+                    .build(),
+            );
+        b
+    };
+
+    builder
         .setup(move |app| {
             // S74: global handle for fire-and-forget frontend events (the Auto-CUDA fallback toast).
             let _ = APP_HANDLE.set(app.handle().clone());
+            eprintln!("[utai-boot] setup() entered");
+        // [utai-android] app_dir: there is no exe-adjacent install tree on Android, so root the
+        // data/models/cache tree at the app's private dir instead of resolve_app_dir()'s fallback
+        // (which would be the read-only native library dir).
+        // [utai-android-pathapi] The Tauri path API dispatches a JNI call to the Android main
+        // thread; setup() already runs on that thread, so app.path().app_data_dir() deadlocks
+        // (the webview never appears and the boot stalls right after ORT init). Derive the app
+        // dir from our own process package/user instead; no blocking JNI dispatch.
+        #[cfg(target_os = "android")]
+        let app_dir_early = {
+            let dir = logging::android_app_dir();
+            tracing::info!("Android app dir: {}", dir.display());
+            dir
+        };
             // Big growable files (models + cache) live under the DATA ROOT — default app_dir/data (next
             // to the program, NOT C: AppData; these reach tens of GB). Resolved from config BEFORE
             // deriving the dirs (so a user-set drive takes effect); changing it requires a restart.
@@ -1069,6 +1653,9 @@ pub fn run() {
             // custom dir (data_dir is still the default app_dir/data) and it has no models yet but the old
             // AppData location does, fall back to AppData so upgraders don't "lose" their models — the
             // settings UI then prompts them to migrate off C:.
+            // [utai-android-pathapi] app_local_data_dir() is another main-thread JNI dispatch --
+            // never call it from setup() on Android. There is no legacy AppData tree there either.
+            #[cfg(desktop)]
             if data_dir == app_dir_early.join("data") && !data_dir.join("models").exists() {
                 if let Ok(appdata) = app.path().app_local_data_dir() {
                     if appdata.join("models").exists() {
@@ -1083,6 +1670,7 @@ pub fn run() {
             // .py tree next to the exe was gone while everything else kept running. BEFORE the
             // layout chain, so `unfold_reserved_dirs` finds the canonical tree back in place.
             // No-op on dev checkouts (training/.venv present).
+            #[cfg(not(target_os = "android"))]
             training::bundled_code::sync_bundled_training_code(&app_dir_early);
             // S76: fold every pre-project training workspace into the project layout. MUST run
             // before the reclaim below (which can copy legacy-shaped trees in from an old root)
@@ -1106,10 +1694,22 @@ pub fn run() {
             // bundled install copy. SYNCHRONOUS on purpose — g2p loads a dictionary lazily and
             // `Box::leak`s it for the process lifetime, so a background sync could race the first
             // render and pin a stale one. No-op on a default install (same directory) and in dev.
-            commands::settings::sync_bundled_dictionaries(&app_dir_early, &data_dir);
+            // [utai-android-dicts] Android: the desktop bundle.resources step does not exist here.
+        #[cfg(target_os = "android")]
+        provision_bundled_dictionaries(&app_dir_early);
+        commands::settings::sync_bundled_dictionaries(&app_dir_early, &data_dir);
             let cache_dir = data_dir.join("cache");
             let models_dir = data_dir.join("models");
             let _ = std::fs::create_dir_all(&cache_dir);
+            #[cfg(target_os = "android")]
+            {
+                // Keep process-wide staging outside the workflow cache: the startup
+                // age/budget sweep treats an empty directory as ancient and deletes it.
+                // That used to remove TMPDIR before the first SAF save or audio export.
+                let temp = app.path().cache_dir()?.join("utai-tmp");
+                std::fs::create_dir_all(&temp)?;
+                std::env::set_var("TMPDIR", &temp);
+            }
             let _ = std::fs::create_dir_all(&models_dir);
             // S64b migration: the shared-model dir used to be `models/aux` — a reserved Windows
             // device name most systems can't even create (beta testers: os error 267/1200); only
@@ -1194,6 +1794,51 @@ pub fn run() {
                 });
             }
             app.manage(state);
+            // [utai-android-selftest] prove the self-sing lane on device (off the main
+            // thread: session creation blocks for tens of seconds and setup() must return
+            // so the webview can paint).
+            #[cfg(target_os = "android")]
+            {
+                let dd = data_dir.clone();
+                std::thread::spawn(move || {
+                    // Diagnostics are opt-in. Normal phone launches do no VM sync or synthetic render.
+                    let marker = "android_diagnostics";
+                    if !dd.join(marker).is_file()
+                        && !std::path::Path::new("/data/share/utai-data").join(marker).is_file()
+                    { return; }
+                    android_sync_models_from_share(&dd);
+                    // [utai-android-ep-ab] A strict same-binary A/B of the accelerator
+                    // chain. Two identical renders in one process: first with the chain
+                    // forced OFF (plain CPU, the pre-patch behaviour), then with `auto`
+                    // (XNNPACK -> NNAPI -> CPU). Comparing 0.282 against 0.563 from an
+                    // older ORT build proved nothing — the host's own load moves RTF by
+                    // more than the chain does. Each pass builds its own
+                    // InferenceManager, so the sessions really do carry the pass's chain.
+                    // Gate on a share FILE: an Android app gets no environment
+                    // variables from the outside (same constraint `android_ep_mode`
+                    // works around). Host: create
+                    // `...\AndrowsData\app\utai-data\selftest_ab`, relaunch, then
+                    // delete it to stop paying double on every boot.
+                    let ab = std::path::Path::new("/data/share/utai-data/selftest_ab").is_file();
+                    if ab {
+                        std::env::set_var("UTAI_ANDROID_EP", "off");
+                        eprintln!("[selftest-ab] pass=off begin");
+                        android_selftest(&dd.join("selftest_off"));
+                        eprintln!("[selftest-ab] pass=off end");
+                        std::env::set_var("UTAI_ANDROID_EP", "auto");
+                        eprintln!("[selftest-ab] pass=auto begin");
+                        android_selftest(&dd.join("selftest"));
+                        eprintln!("[selftest-ab] pass=auto end");
+                    } else {
+                        android_selftest(&dd.join("selftest"));
+                    }
+                    // [utai-android-ffprobe] the synth lane is proven; now prove the
+                    // bundled ffmpeg CLI is exec'able and can encode, which is what
+                    // flac/mp3/ogg/opus/m4a export depends on.
+                    android_ffmpeg_probe(&dd.join("cache"));
+                });
+            }
+            eprintln!("[utai-boot] setup() completed");
 
             // S68e fullportable: the main window is created IN CODE (tauri.conf.json no
             // longer declares windows[]) so the WebView2 profile — localStorage: UI
@@ -1204,6 +1849,7 @@ pub fn run() {
             // the window-state plugin registered with !VISIBLE flags (see
             // project_v2_tray_close_flow) — do not touch any of them in isolation.
             // Property values transcribed 1:1 from the removed conf entry.
+            #[cfg(desktop)]
             {
                 let build_main = |data_dir: Option<std::path::PathBuf>| {
                     let wb =
@@ -1241,33 +1887,64 @@ pub fn run() {
             // System tray — minimize-to-tray + a Show/Quit menu. Menu/click events route to the FRONTEND,
             // which owns the close-flow (in-progress-work + unsaved-changes prompts). Labels follow the UI
             // language via `set_tray_labels` on mount; the English here is just the pre-mount fallback.
-            let show_i = tauri::menu::MenuItem::with_id(app, "show", "Show Window", true, None::<&str>)?;
-            let quit_i = tauri::menu::MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let tray_menu = tauri::menu::Menu::with_items(app, &[&show_i, &quit_i])?;
-            tauri::tray::TrayIconBuilder::with_id("main")
-                .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("UtaiSynthesizer")
-                .menu(&tray_menu)
-                .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => commands::window::show_main(app),
-                    "quit" => {
-                        commands::window::show_main(app);
-                        let _ = app.emit("tray-quit", ());
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let tauri::tray::TrayIconEvent::Click {
-                        button: tauri::tray::MouseButton::Left,
-                        button_state: tauri::tray::MouseButtonState::Up,
-                        ..
-                    } = event
+            #[cfg(desktop)]
+            {
+                let show_i = tauri::menu::MenuItem::with_id(app, "show", "Show Window", true, None::<&str>)?;
+                let quit_i = tauri::menu::MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+                let tray_menu = tauri::menu::Menu::with_items(app, &[&show_i, &quit_i])?;
+                tauri::tray::TrayIconBuilder::with_id("main")
+                    .icon(app.default_window_icon().unwrap().clone())
+                    .tooltip("UtaiSynthesizer")
+                    .menu(&tray_menu)
+                    .show_menu_on_left_click(false)
+                    .on_menu_event(|app, event| match event.id.as_ref() {
+                        "show" => commands::window::show_main(app),
+                        "quit" => {
+                            commands::window::show_main(app);
+                            let _ = app.emit("tray-quit", ());
+                        }
+                        _ => {}
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let tauri::tray::TrayIconEvent::Click {
+                            button: tauri::tray::MouseButton::Left,
+                            button_state: tauri::tray::MouseButtonState::Up,
+                            ..
+                        } = event
+                        {
+                            commands::window::show_main(tray.app_handle());
+                        }
+                    })
+                    .build(app)?;
+            }
+
+            // Mobile: `app.windows` is empty in tauri.conf.json (desktop builds the window in
+            // code above so it can pin a custom webview data dir), which means tauri's own
+            // `setup()` loop created NO window at all on Android. The activity only hosts a
+            // surface; without an explicit WebviewWindowBuilder call there is no webview and the
+            // screen stays blank white. Create the single mobile webview here.
+            // [utai-android-webview]
+            #[cfg(mobile)]
+            {
+                if app.get_webview_window("main").is_none() {
+                    // ' + $mark + ' The frontend needs one synchronous platform fact to pick
+                    // the exchange-directory path over the native dialog. Tauri's injected
+                    // `__TAURI_INTERNALS__.metadata` only carries currentWindow/currentWebview
+                    // (the os name lives in a private const inside core.js), so there is no
+                    // supported field to read. Inject the flag before any page script runs.
+                    let url = tauri::WebviewUrl::App("index.html".into());
+
+                    match tauri::WebviewWindowBuilder::new(app, "main", url)
+                        .initialization_script("window.__UTAI_ANDROID__ = true;")
+                        .build()
                     {
-                        commands::window::show_main(tray.app_handle());
+                        Ok(_) => eprintln!("[utai-boot] mobile webview window created"),
+                        Err(e) => eprintln!("[utai-boot] mobile webview create failed: {e}"),
                     }
-                })
-                .build(app)?;
+                } else {
+                    eprintln!("[utai-boot] mobile webview window already exists");
+                }
+            }
 
             // Disable WebView2's browser-accelerator keys (Ctrl+F find / Ctrl+P print / F5·Ctrl+R reload /
             // F7 caret / Ctrl+±·0 zoom / Alt+Arrow nav). These are handled by the WebView2 HOST, above the
@@ -1305,7 +1982,7 @@ pub fn run() {
             commands::import::import_score_file,
             commands::export_score::export_score_files,
             commands::export_audio::export_audio_pcm_begin,
-            commands::export_audio::export_audio_pcm_chunk,
+            commands::export_audio::export_audio_pcm_chunk_b64,
             commands::export_audio::export_audio_encode,
             commands::export_audio::export_audio_discard,
             commands::project::save_project_archive,
@@ -1315,36 +1992,9 @@ pub fn run() {
             commands::project::write_autosave,
             commands::project::read_autosave,
             commands::project::clear_autosave,
-            commands::training::start_training,
-            commands::training::stop_training,
-            commands::training::force_stop_training,
-            commands::training::get_training_status,
-            commands::training::get_training_history,
-            commands::training::reset_training_display,
-            commands::training::training_cleanup_snapshots,
-            commands::training::training_delete_slot,
-            commands::training::training_delete_run,
-            commands::training::training_delete_project,
-            commands::training::list_project_ckpts,
-            commands::training::list_training_projects,
-            commands::training::create_training_project,
-            commands::training::update_training_project,
-            commands::training::forget_training_project,
-            commands::training::get_training_project,
-            commands::training::get_slot_export_context,
-            commands::training::rename_training_run,
-            commands::training::export_community_ckpt,
-            commands::training::import_project_dataset,
-            commands::training::delete_project_dataset_files,
-            commands::training::get_training_slot_info,
             commands::audition::render_model_audition,
             commands::audition::render_candidate_scale,
             commands::audition::set_candidate_vocal_range,
-            commands::audition::get_candidate_vocal_range,
-            commands::audition::render_audition_voice,
-            commands::audition::render_audition_vocoder,
-            commands::audition::render_audition_diffusion,
-            commands::audition::audition_active,
             commands::models::list_models,
             commands::models::import_model,
             commands::models::export_model,
@@ -1352,21 +2002,20 @@ pub fn run() {
             commands::models::has_community_source,
             commands::models::import_model_package,
             commands::models::delete_model,
-            commands::models::check_model_exists,
             commands::models::set_model_avatar,
             commands::models::set_model_vocal_range,
-            commands::models::attach_diffusion,
             commands::audio::load_audio_file,
             commands::audio::probe_audio_duration,
             commands::audio::transpose_audio,
             commands::audio::ensure_cache_dir,
-            commands::audio::save_binary_file,
             commands::audio::analyze_segment_tempo,
             commands::audio::stretch_segment_audio,
             commands::storage::get_storage_report,
             commands::storage::cleanup_render_cache,
-            commands::storage::cleanup_audition_caches,
             commands::storage::cleanup_logs,
+            commands::files::materialize_uri,
+            android_files::android_document_picker,
+            android_files::android_document_info,
             commands::midi_extract::extract_midi_from_audio,
             commands::midi_extract::cancel_midi_extract,
             commands::midi_extract::midi_extract_status,
@@ -1380,55 +2029,21 @@ pub fn run() {
             commands::msst_models::download_msst_model,
             commands::msst_models::delete_msst_model,
             commands::msst_models::import_local_msst_model,
-            commands::msst_models::convert_msst_model,
             commands::logs::get_recent_logs,
             commands::logs::get_logs_since,
             commands::logs::log_message,
+            commands::logs::log_frontend_events,
             commands::logs::get_log_file_path,
-            commands::logs::open_log_dir,
+            commands::logs::export_logs,
             commands::settings::get_hardware_info,
-            commands::settings::list_inference_gpus,
-            commands::settings::set_device_preference,
-            commands::settings::get_device_preference,
-            commands::settings::get_data_dir,
             commands::settings::get_data_dir_issue,
             commands::settings::get_config_issue,
-            commands::settings::migrate_data_dir,
-            commands::settings::is_cuda_runtime_ready,
-            commands::settings::download_cuda_runtime,
-            commands::settings::cancel_cuda_download,
-            commands::settings::get_cuda_mem_limit,
-            commands::settings::set_cuda_mem_limit,
-            commands::settings::get_diagnostic_mode,
-            commands::settings::set_diagnostic_mode,
-            commands::settings::install_cuda_runtime_local,
-            commands::settings::cuda_runtime_paths,
-            commands::settings::delete_cuda_runtime,
             commands::settings::fetch_mirror_list,
             commands::assets::asset_pack_status,
             commands::assets::download_asset_pack,
-            commands::assets::delete_asset_pack,
             commands::assets::cancel_asset_pack_download,
-            commands::pyenv::get_runtime_env_info,
-            commands::pyenv::training_env_ready,
-            commands::pyenv::converter_env_ready,
-            commands::training::training_required_assets,
-            commands::pyenv::download_runtime_pack,
-            commands::pyenv::install_runtime_pack_local,
-            commands::pyenv::cancel_runtime_install,
-            commands::pyenv::delete_runtime_pack,
-            commands::pyenv::run_pack_envtest,
-            commands::pyenv::test_download_source,
-            commands::update::update_check,
-            commands::update::update_install,
-            commands::update::update_cancel,
             commands::settings::bundled_integrity_report,
             commands::settings::dictionary_fingerprint,
-            commands::settings::migrate_pending_restart,
-            commands::window::quit_app,
-            commands::window::restart_app,
-            commands::window::running_tasks,
-            commands::window::set_tray_labels,
         ])
         // Window close + app exit are driven ENTIRELY by the frontend now (App.tsx onCloseRequested →
         // minimize-to-tray / quit decision → in-progress + unsaved prompts → invoke("quit_app")). No

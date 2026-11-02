@@ -1,3 +1,4 @@
+import { withActionLog } from "../lib/actionLog";
 import { create } from "zustand";
 
 export type NodeStatus = "idle" | "waiting" | "running" | "completed" | "error";
@@ -78,7 +79,7 @@ interface WorkflowStore {
   unlinkRender: (toId: string) => void;
 }
 
-export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
+export const useWorkflowStore = create<WorkflowStore>(withActionLog("workflow", (set, get) => ({
   executions: {},
   nodeStatuses: {},
   nodeOutputs: {},
@@ -272,4 +273,4 @@ export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
       const { [toId]: _, ...rest } = s.renderLinks;
       return { renderLinks: rest };
     }),
-}));
+})));

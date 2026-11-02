@@ -13,7 +13,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 const invokeMock = vi.fn();
 const openMock = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invokeMock(...a) }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: (...a: unknown[]) => openMock(...a) }));
+vi.mock("../fileDialog", () => ({ openSource: (...a: unknown[]) => openMock(...a) }));
 vi.mock("../../i18n", () => ({ default: { t: (k: string) => k } }));
 vi.mock("../project/autosave", () => ({ flushAutosaveNow: () => {} }));
 

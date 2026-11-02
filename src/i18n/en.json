@@ -1,4 +1,18 @@
 {
+  "mobile": {
+    "workflowHint": "Pan canvas · Pinch to zoom · Tap two ports to connect",
+    "timeSignature": "Time signature", "beatsPerBar": "Beats per bar", "beatUnit": "Beat unit", "moveUp": "Move track up", "moveDown": "Move track down",
+    "workspaces": "Workspaces", "arrange": "Arrange", "editor": "Edit", "library": "Library", "more": "More",
+    "projectMenu": "Project & tools", "unsaved": "Unsaved changes", "studio": "Music studio", "trackCount": "{{count}} tracks",
+    "welcomeTitle": "Give your ideas a voice.", "welcomeHint": "Start with a melody or an audio file.", "welcomeFootnote": "Compose · Synthesize · Process",
+    "createVocal": "Create vocals", "createVocalHint": "Write a melody. Find its voice.", "importAudioHint": "Arrange and process your recordings", "vocal": "Vocal",
+    "choosePart": "Choose a part to edit", "choosePartHint": "Open the vocal piano roll or an audio workflow.", "pianoRoll": "Piano roll",
+    "addMaterial": "Add material", "browse": "Browse", "editMode": "Edit", "browseHint": "Drag to browse · Pinch to zoom · Double-tap to open",
+    "editHint": "Drag clips to move · Drag edges to resize", "trackSettings": "Track settings", "partActions": "Part actions", "openEditor": "Open editor",
+    "voiceParams": "Voice & parameters", "nodes": "Add nodes", "volume": "Volume", "pan": "Pan", "rename": "Track name", "noTrack": "Select a track first",
+    "returnStart": "Return to start", "play": "Play", "pause": "Pause", "zoomIn": "Zoom in", "zoomOut": "Zoom out", "redo": "Redo",
+    "hand": "Browse canvas", "handHint": "Use the hand to pan and pinch to zoom. Choose the pen to write notes.", "selectedPart": "Selected part", "song": "Project", "gridSettings": "Grid & parameters"
+  },
   "untitled": "Untitled Project",
   "tempo": {
     "errStretchMissing": "Source audio missing — cannot time-stretch",
@@ -573,7 +587,12 @@
     "fontSmaller": "Smaller text",
     "fontLarger": "Larger text",
     "openDir": "Open log folder",
-    "empty": "No log entries"
+    "empty": "No log entries",
+    "flushFailed": "Recent activity logs could not be saved. Please retry the export.",
+    "copied": "Filtered logs copied",
+    "exported": "Log ZIP exported",
+    "exporting": "Exporting…",
+    "recentHint": "Recent entries; export includes saved history"
   },
   "titlebar": {
     "log": "Log",
@@ -581,6 +600,7 @@
     "training": "Training"
   },
   "common": {
+    "close": "Close",
     "cancel": "Cancel",
     "confirm": "Confirm",
     "ok": "OK",
@@ -616,8 +636,8 @@
     "compDl": "Download now",
     "integrityTitle": "Installation incomplete",
     "integrityBody": "The following files that ship with the program are missing or damaged (an interrupted update, disk trouble, or an antivirus false positive can cause this):",
-    "integrityOrt": "The inference engine (onnxruntime) could not be loaded from the program folder — running on a system fallback with no performance/compatibility guarantees",
-    "integrityHint": "These files can't be re-downloaded individually in-app; re-running the installer repairs them (installing over the top keeps your models and data). Latest installer: Settings → Check for updates, or the release page.",
+    "integrityOrt": "The inference engine could not be loaded from the Android app library directory.",
+    "integrityHint": "Installation files are missing or damaged. Reinstall a trusted Android APK after saving projects and backing up models.",
     "integrityMute": "Don't remind me for this version"
   },
   "missingModels": {
@@ -777,6 +797,9 @@
   "transport": {
     "preparing": "Loading audio…"
   },
+  "exchange": {
+    "exportDirHint": "Export folder: {{path}}\nFiles written here appear in the folder above, ready to copy off your computer."
+  },
   "backend": {
     "AUDIO_EMPTY_INPUT": "Input audio is empty",
     "AUDIO_TOO_SHORT_HIGHPASS": "Audio too short for high-pass filtering",
@@ -872,6 +895,8 @@
     "EXPORT_FORMAT_UNSUPPORTED": "Unsupported export format",
     "EXPORT_NO_PCM": "Export data was lost — please retry the export",
     "EXPORT_WRITE_FAIL": "Failed to write the export file",
+    "EXPORT_READ_FAIL": "Failed to read the selected file (the shared document is not accessible)",
+    "PICK_MATERIALIZE_FAIL": "Could not read the file you picked (the system document is not accessible).",
     "EXTRACT_FAILED": "Extraction failed",
     "EXTRACT_TASK_FAILED": "Extraction task failed",
     "F0_EMPTY_INPUT": "Pitch detection received empty audio",
@@ -1116,6 +1141,12 @@
     "CUDA_UNSUPPORTED_GPU": "This GPU can't run the CUDA build (its compute capability is outside the supported range) — use DirectML instead (works on any GPU); switch the inference device to Auto or DirectML in Settings.",
     "DML_NEEDS_RESTART": "The inference device is set to DirectML, but this session loaded the CUDA runtime — restart the app and try again (the runtime is chosen at startup).",
     "DML_DEVICE_HUNG": "The display driver timed out and was reset by Windows while rendering (the DirectML device was lost). This is not an out-of-memory condition — the VRAM and memory readings at failure were identical to the successful run's. Set Settings → Inference device to CPU and try again; on an NVIDIA GPU you can also install the CUDA runtime from the same page.",
+    "CUDA_UNSUPPORTED_ON_ANDROID": "This Android build ships only the CPU inference backend, so CUDA is unavailable. Switch 设置 → 推理设备 (inference device) to CPU.",
+    "DML_UNSUPPORTED_ON_ANDROID": "This Android build ships only the CPU inference backend, so DirectML is unavailable. Switch 设置 → 推理设备 (inference device) to CPU.",
+    "EXCHANGE_MKDIR_FAILED": "Could not create the file-exchange folder, so import and export are unavailable for now",
+    "EXCHANGE_NAME_EXHAUSTED": "Too many files already share that name to find a free one — move the old files out of the exchange folder first",
+    "EXCHANGE_READ_FAILED": "Could not read the file-exchange folder",
+    "UNKNOWN_EXCHANGE_KIND": "Unknown file-exchange folder kind (internal error)",
     "DOWNLOAD_HTML_RESPONSE": "The download source returned a web page instead of the file (the mirror proxy is likely dead) — pick another GitHub mirror in Settings → Download Source",
     "CUDA_LOCAL_NO_FILES": "No files selected",
     "CUDA_LOCAL_UNRECOGNIZED": "Unrecognized file — pick only the official wheel / nupkg files listed below",
@@ -1213,6 +1244,36 @@
     "TRAINING_DIFF_BASE_FORMAT": "The diffusion base model file loads, but it holds no diffusion weights (no 'model' key), so the run was stopped (the brackets show the path). Usually the wrong file is sitting at that path (a main-model G_0.pth, for example) or the download is incomplete. If you put a community base model there yourself, replace it with a real diffusion model_0.pt; otherwise delete it and re-download under Settings → Model Assets / Training Runtime",
     "TRAINING_NO_USABLE_SLICES": "Slicing produced no usable samples at all, so the run stopped (the brackets show how many source files there were and that nothing was written). Usually the material is almost entirely silent, recorded far too quietly (the slicer treats anything below -40 dB as silence), or every file is too short. Make sure you imported dry vocals with actual singing in them, raise the level if needed, and import them again",
     "TRAINING_SOURCE_FILES_ALL_FAILED": "Not a single imported audio file could be sliced and resampled, so the run stopped (the brackets show how many files were tried). The usual causes are corrupt files, a format we cannot decode, or files held open by another program. Check that the files play normally (convert them to wav if needed) and import them again; the log records the reason for every file",
-    "TRAINING_SOURCE_SR_TOO_LOW": "Some of your source audio is below 44.1 kHz (the brackets list the files). Vocoder fine-tuning needs 44.1 kHz or higher dry vocals — upsampling cannot bring back high frequencies that were never recorded, and the fine-tuned vocoder would inherit that defect, so the run was stopped. Replace them with 44.1 kHz-or-higher originals, or remove them from the dataset, then start the run again"
+    "TRAINING_SOURCE_SR_TOO_LOW": "Some of your source audio is below 44.1 kHz (the brackets list the files). Vocoder fine-tuning needs 44.1 kHz or higher dry vocals — upsampling cannot bring back high frequencies that were never recorded, and the fine-tuned vocoder would inherit that defect, so the run was stopped. Replace them with 44.1 kHz-or-higher originals, or remove them from the dataset, then start the run again",
+    "ANDROID_DOCUMENT_ERROR": "The system file operation failed. Select the file again and check access permissions.",
+    "ANDROID_ONLY": "This feature requires Android.",
+    "PICK_INVALID_GROUP": "Invalid file import group. Select the files again.",
+    "PICK_INVALID_NAME": "Invalid filename. Select the file again.",
+    "PICK_NAME_REQUIRED": "The filename could not be read. Try another document provider.",
+    "MODEL_CONFIG_INVALID": "The model configuration is missing or invalid. Select the ONNX and its JSON configuration together."
+  },
+  "android": {
+    "inference": "Inference uses XNNPACK → NNAPI → CPU with device-dependent fallback.",
+    "models": "Import ONNX models or complete ZIP model packages. Training and Python runtimes are excluded.",
+    "storage": "Models and working files use app-specific storage. Import and export use system document pickers. Export models and projects before uninstalling, which removes private app data.",
+    "language": "Interface language",
+    "downloadSource": "Download source",
+    "custom": "Custom",
+    "mirror": "Mirror",
+    "assets": "Inference model assets",
+    "checkAssets": "Check inference models at startup",
+    "missing": "{{count}} files missing",
+    "download": "Download missing files",
+    "storageTitle": "Storage and cleanup",
+    "storageUsage": "Models {{models}} · Cache {{cache}} · Logs {{logs}}",
+    "cleanCache": "Clean unused render cache",
+    "cleanLogs": "Clean old logs",
+    "cleanup": "Clean storage",
+    "cleanupConfirm": "Remove regenerable cache or old logs? Audio needed by the current project, undo history and clipboard is preserved.",
+    "freed": "Freed",
+    "pythonUnsupported": "Python conversion is excluded. Import preconverted ONNX with companion files, a complete model ZIP, or pre-extracted NPY vectors.",
+    "primaryRequired": "Select the main ONNX model together with its companion files.",
+    "duplicateName": "The selection contains duplicate file names. Import them separately.",
+    "exportLogs": "Export logs as ZIP"
   }
 }

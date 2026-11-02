@@ -35,6 +35,16 @@ interface CodeEntry {
  *  user a bare CODE string, a text with no CODE is a dead key. Runtime callers use the
  *  `backendErrorMessage` / `isBusyError` / `isModalError` helpers below — never this map. */
 export const CODE_KEYS: Record<string, CodeEntry> = {
+  LOG_FLUSH_FAILED: { key: "log.flushFailed" },
+  ANDROID_DOCUMENT_ERROR: { key: "backend.ANDROID_DOCUMENT_ERROR" },
+  ANDROID_ONLY: { key: "backend.ANDROID_ONLY" },
+  PICK_INVALID_GROUP: { key: "backend.PICK_INVALID_GROUP" },
+  PICK_INVALID_NAME: { key: "backend.PICK_INVALID_NAME" },
+  PICK_NAME_REQUIRED: { key: "backend.PICK_NAME_REQUIRED" },
+  MODEL_CONFIG_INVALID: { key: "backend.MODEL_CONFIG_INVALID" },
+  ANDROID_PYTHON_UNSUPPORTED: { key: "android.pythonUnsupported", modal: true },
+  MODEL_PRIMARY_REQUIRED: { key: "android.primaryRequired" },
+  PICK_DUPLICATE_NAME: { key: "android.duplicateName" },
   // FlightGuard / interlock busy rejections (audition.rs BUSY_RETRY_MSG — 10 commands inherit it).
   APP_BUSY: { key: "common.busyRetry", busy: true },
   // Model import/delete refused while an audition holds the model open (models.rs).
@@ -83,6 +93,19 @@ export const CODE_KEYS: Record<string, CodeEntry> = {
   // executions). The 2026-09-09 community box had picked DirectML explicitly, so it is that box's
   // message either way.
   DML_DEVICE_HUNG: { key: "backend.DML_DEVICE_HUNG", modal: true },
+  // ── [utai-android-saf] / [utai-android-ep] ──────────────────────────────────────────────────
+  // Android ships a CPU-only onnxruntime: the explicit CUDA/DirectML branches refuse instead of
+  // handing ORT an execution-provider API pointer it does not have (that was a SIGSEGV at
+  // fault addr 0x0, not a catchable error). These two codes exist only on Android.
+  CUDA_UNSUPPORTED_ON_ANDROID: { key: "backend.CUDA_UNSUPPORTED_ON_ANDROID" },
+  DML_UNSUPPORTED_ON_ANDROID: { key: "backend.DML_UNSUPPORTED_ON_ANDROID" },
+  // The file-exchange bridge (commands/files.rs). Android's SAF dialogs resolve `content://` URIs
+  // that no `std::fs` consumer can open, so import/export go through a shared folder instead; these
+  // are the ways that can fail.
+  EXCHANGE_MKDIR_FAILED: { key: "backend.EXCHANGE_MKDIR_FAILED" },
+  EXCHANGE_NAME_EXHAUSTED: { key: "backend.EXCHANGE_NAME_EXHAUSTED" },
+  EXCHANGE_READ_FAILED: { key: "backend.EXCHANGE_READ_FAILED" },
+  UNKNOWN_EXCHANGE_KIND: { key: "backend.UNKNOWN_EXCHANGE_KIND" },
   // S66 poisoned-proxy guard (download.rs): a GH proxy answered a download with an HTML page.
   DOWNLOAD_HTML_RESPONSE: { key: "backend.DOWNLOAD_HTML_RESPONSE" },
   // S66 CUDA local-file install (settings.rs install_cuda_runtime_local).
@@ -218,6 +241,12 @@ export const CODE_KEYS: Record<string, CodeEntry> = {
   EXPORT_SCORE_EMPTY: { key: "export.errScoreEmpty" },
   EXPORT_SCORE_UNSUPPORTED: { key: "backend.EXPORT_FORMAT_UNSUPPORTED" },
   EXPORT_SCORE_WRITE_FAIL: { key: "export.errScoreWrite" },
+  // [utai-android-saf] reading a content:// source back into a real file (project open).
+  EXPORT_READ_FAIL: { key: "backend.EXPORT_READ_FAIL" },
+  // [utai-android-open-saf] A `content://` pick could not be copied into the app cache.
+  // The code is coarse on purpose: the detail (open/copy/publish/empty) rides in the
+  // message tail, so the user still sees which step failed.
+  PICK_MATERIALIZE_FAIL: { key: "backend.PICK_MATERIALIZE_FAIL" },
   EXPORT_WRITE_FAIL: { key: "backend.EXPORT_WRITE_FAIL" },
   EXTRACT_FAILED: { key: "backend.EXTRACT_FAILED" },
   EXTRACT_TASK_FAILED: { key: "backend.EXTRACT_TASK_FAILED" },

@@ -3,7 +3,7 @@ import { useProjectStore } from "../../store/project";
 import { useAppStore } from "../../store/app";
 import { useHistoryStore } from "../../store/history";
 import { useTranslation } from "react-i18next";
-import { open } from "@tauri-apps/plugin-dialog";
+import { openSource } from "../../lib/fileDialog";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { LANE_HEIGHT, LANE_GROUP_BAR_HEIGHT, LOUDNESS_LANE_HEIGHT, TRACK_HEADER_HEIGHT, FADER_MIN_DB, FADER_MAX_DB, AUDIO_EXTENSIONS } from "../../lib/constants";
 import { computeTrackHeight, computeTrackYOffsets, computeTotalTracksHeight, findTrackAtY, getLanes, getLaneLayout, isLaneRowMuted, laneControlFor, loudnessBandH, type LaneGroupRun, type LaneMember } from "../../lib/trackLayout";
@@ -20,6 +20,8 @@ import { backendOf, backendLabel, pickVoiceForTrack } from "../../lib/vocal/voic
 import { VOCAL_LANGUAGES, langById, DEFAULT_LANG_ID } from "../../lib/vocal/languages";
 import type { Track } from "../../types/project";
 import "./TrackList.css";
+import { useWorkspaceStore } from "../../store/workspace";
+import { Icon } from "../common/Icon";
 
 interface Props {
   width: number;
@@ -161,13 +163,13 @@ export function TrackList({ width }: Props) {
 
   const importAudioAt = useCallback(async (insertIndex?: number) => {
     setAddMenuOpen(false);
-    const path = await open({
+    const path = await openSource({
       title: t("toolbar.importAudio"),
       filters: [{ name: "Audio", extensions: AUDIO_EXTENSIONS }],
     });
     if (!path) return;
     // import.ts creates the track + loading segment immediately + owns decode/error handling.
-    void importAudioToNewTrack(path as string, useProjectStore.getState().playheadTick, undefined, insertIndex);
+    void importAudioToNewTrack(path, useProjectStore.getState().playheadTick, undefined, insertIndex);
   }, [t]);
 
   // Boundary nearest the cursor (insert index 0..tracks.length) within a small threshold, else null.
@@ -645,6 +647,7 @@ function TrackItem({
             >
               S
             </button>
+            <button className="mobile-track-more" aria-label={`${t("mobile.trackSettings")} · ${track.name}`} onClick={e => { e.stopPropagation(); onSelect(); useWorkspaceStore.getState().setInspectorOpen(true); }}><Icon name="settings" size={17} /></button>
           </div>
           <div className="track-row-bot">
             <div className="fader-row">

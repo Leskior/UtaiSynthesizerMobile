@@ -7,6 +7,7 @@ import { ticksToMs } from "../../lib/audio/laneOps";
 import { collectSnapTicks, snapTick, SNAP_PX } from "../../lib/snapping";
 import { drawBeatGrid, drawPlayhead, CANVAS_BORDER } from "../../lib/canvasDraw";
 import "./TimelineRuler.css";
+import { useTouchCanvas } from "../../lib/useTouchCanvas";
 
 // Edge auto-scroll while dragging the playhead near the ruler's left/right edge (mirrors Arrangement).
 const AUTOSCROLL_ZONE = 48;
@@ -229,6 +230,8 @@ export function TimelineRuler() {
     observer.observe(canvas);
     return () => observer.disconnect();
   }, []);
+
+  useTouchCanvas(canvasRef, { mode: "mouse", pan: () => {}, zoom: () => {} });
 
   return (
     <canvas

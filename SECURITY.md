@@ -1,24 +1,16 @@
-# Security Policy / 安全政策
+# Security policy / 安全政策
 
-## Reporting a vulnerability / 报告安全漏洞
+This policy covers the Android fork at [Leskior/UtaiSynthesizerMobile](https://github.com/Leskior/UtaiSynthesizerMobile).
 
-If you find a security vulnerability in UtaiSynthesizer (the app, its updater, or its
-model/asset download pipeline), please **do not open a public issue**. Instead use GitHub's
-private vulnerability reporting:
+## Reporting / 报告漏洞
 
-**[Report a vulnerability](https://github.com/yasoukyoku/UtaiSynthesizer/security/advisories/new)**
+Use [GitHub private vulnerability reporting](https://github.com/Leskior/UtaiSynthesizerMobile/security/advisories/new) if it is enabled for this repository. Include the app version, Android/device version, reproduction steps and impact. If private reporting is unavailable, open an issue requesting a private contact without posting exploit details or private data.
 
-如果你发现了 UtaiSynthesizer(应用本体、更新器、或模型/资产下载链)的安全漏洞,请**不要**发公开
-issue,改用上面的 GitHub 私密漏洞报告入口。
+如发现 Android 应用、模型下载或文件访问相关漏洞，请优先使用上面的私密报告入口；如仓库尚未启用该功能，可提交不含漏洞细节的联络请求。请附应用版本、Android/设备信息、复现步骤与影响。
 
-Please include: affected version, reproduction steps, and impact assessment.
-请附上:受影响版本、复现步骤、影响评估。
+## Android scope / 安卓范围
 
-## Scope notes / 范围说明
-
-- The app runs fully locally; it makes network requests only for: update checks (GitHub
-  Releases), model/asset downloads (Hugging Face / GitHub and their mirrors), and the
-  optional mirror connectivity test in Settings. Downloads are sha256-verified; updates are
-  minisign-verified.
-- 应用完全本地运行;仅在检查更新(GitHub Releases)、下载模型/资产(Hugging Face / GitHub 及镜像)、
-  以及设置中的镜像连通性测试时联网。下载有 sha256 校验;更新有 minisign 签名校验。
+- Inference and editing run locally. Model/resource downloads and configured mirror checks can access the network. Android does not provide the upstream desktop auto-updater or local Python training.
+- User-selected documents use Android's system document picker and URI permissions. Uninstalling the app may remove its private models, cache, logs and autosaves.
+- Release APKs use an Android signing certificate; Debug uses a different certificate. Private keys and passwords are excluded from Git. See [release signing](docs/ANDROID_RELEASE.md).
+- Log ZIPs can contain local document names, paths and diagnostic details. Review them before attaching them to public issues.

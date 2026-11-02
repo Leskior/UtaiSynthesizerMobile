@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
-import { open, save } from "@tauri-apps/plugin-dialog";
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { openDestDir, openSource, openModelSource, saveTarget } from "../../lib/fileDialog";
+import { convertFileSrc, invoke } from "../../lib/invoke";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { useMsstModelStore, setupDownloadListener } from "../../store/msst-models";
@@ -15,7 +15,6 @@ import {
   MSST_FP16_TIP,
   ghRouteOrder,
   t18,
-  type MsstArchitecture,
   type MsstCatalogEntry,
   type MsstCategory,
   type MsstPrecision,
@@ -51,7 +50,7 @@ export function MsstModelManager({ onClose }: { onClose: () => void }) {
   const {
     installed, downloading, error,
     fetchInstalled, fetchModelsDir, modelsDir,
-    clearError, deleteModel, downloadEntry, convertPrecision,
+    clearError, deleteModel, downloadEntry,
   } = useMsstModelStore();
 
   const { style: panelStyle, startDrag, startResize } = useFloatingPanel({
@@ -74,7 +73,7 @@ export function MsstModelManager({ onClose }: { onClose: () => void }) {
   }, [fetchModelsDir, fetchInstalled]);
 
   const installedFilenames = new Set(installed.map((m) => m.filename));
-  const filtered = MSST_CATALOG.filter((m) => m.category === category);
+  const filtered = MSST_CATALOG.filter((m) => m.category === category && m.filename.endsWith(".onnx"));
 
   const handleDownload = useCallback(async (entry: MsstCatalogEntry) => {
     // Only the fp16-verified roformers get a precision choice; other archs download as before.
@@ -85,11 +84,10 @@ export function MsstModelManager({ onClose }: { onClose: () => void }) {
   }, [downloadEntry, dlPrecision]);
 
   const handleMsstImport = useCallback(async () => {
-    const path = await open({
-      title: lang === "zh" ? "选择 MSST 模型文件" : "Select MSST Model File",
-      filters: [{ name: "Model", extensions: ["ckpt", "th", "pth", "onnx"] }],
-    });
-    if (path) await useMsstModelStore.getState().importLocal(path as string);
+    try {
+      const path = await openModelSource({ title: lang === "zh" ? "选择 ONNX 和配套 JSON" : "Select ONNX and companion JSON", extensions: ["onnx"] });
+      if (path) await useMsstModelStore.getState().importLocal(path);
+    } catch (e) { useAppStore.getState().showToast(backendErrorMessage(e) ?? String(e), "error"); }
   }, [lang]);
 
   const handleDelete = useCallback(async (filename: string) => { await deleteModel(filename); setConfirmDelete(null); }, [deleteModel]);
@@ -196,7 +194,7 @@ export function MsstModelManager({ onClose }: { onClose: () => void }) {
                 </div>
               );
             })}
-            {filtered.length === 0 && <p className="msst-empty">{lang === "zh" ? "此分类暂无模型" : "No models in this category"}</p>}
+            {filtered.length === 0 && <p className="msst-empty">{lang === "zh" ? "此分类暂无可直接使用的 ONNX 下载；请导入预转换的 ONNX 和 JSON 配置。" : "No ready-to-use ONNX downloads in this category. Import a prepared ONNX with its JSON configuration."}</p>}
           </div>
 
           <div className="msst-installed-section">
@@ -209,75 +207,12 @@ export function MsstModelManager({ onClose }: { onClose: () => void }) {
             ) : (
               <div className="msst-installed-list">
                 {installed.map((m) => {
-                  const isConverting = downloading[m.filename]?.stage === "converting";
-                  // S66: conversions are single-flight app-wide (Rust convert slot is the
-                  // authority) — gray every other convert button while one runs.
-                  const anyConverting = Object.values(downloading).some((d) => d.stage === "converting");
-                  // Catalog arch wins: hash-named official weights (demucs .th) defeat Rust's
-                  // filename detection, which reports "unknown" for them.
-                  const arch = (MSST_CATALOG.find((e) => e.filename === m.filename)?.architecture
-                    ?? m.architecture) as MsstArchitecture;
-                  const archHint = arch === ("unknown" as string) ? undefined : arch;
-                  const fp16Capable = MSST_FP16_ARCHS.has(arch);
                   return (
                     <div key={m.filename} className="msst-installed-item">
                       <span className="msst-installed-name" title={m.filename}>{m.filename}</span>
                       <span className="msst-installed-meta">
                         {m.has_onnx && <span className="msst-onnx-ok">fp32</span>}
                         {m.has_fp16 && <span className="msst-onnx-ok">fp16</span>}
-                        {isConverting ? (
-                          <span className="msst-converting">...</span>
-                        ) : !m.has_onnx && !m.has_fp16 ? (
-                          <button className="msst-convert-btn" disabled={anyConverting} onClick={() => convertPrecision(m.filename, undefined, archHint)}>Convert</button>
-                        ) : fp16Capable && !m.has_fp16 ? (
-                          <button
-                            className="msst-convert-btn"
-                            disabled={anyConverting}
-                            title={t18(MSST_FP16_TIP, lang)}
-                            onClick={() => convertPrecision(m.filename, "fp16", archHint)}
-                          >
-                            {t18({ zh: "补转 fp16", en: "Convert to fp16", ja: "fp16に変換" }, lang)}
-                          </button>
-                        ) : fp16Capable && !m.has_onnx ? (
-                          <>
-                            {/* S68c review: fp16-ONLY installs (the MelBand download default) are the
-                                LARGEST victim group of the pre-protection fp16 recipe — they must get
-                                the cure here too. "重转 fp16" without an fp32 on disk goes through the
-                                full ckpt export (slower) and lands back in fp16-only shape. */}
-                            {m.has_fp16 && !m.fp16_recipe_ok && (
-                              <button
-                                className="msst-convert-btn"
-                                disabled={anyConverting}
-                                title={t18({ zh: "用当前转换配方从 ckpt 重新生成 fp16（较慢；旧版转换的 fp16 在部分显卡上有数值问题）", en: "Regenerate fp16 from the ckpt with the current recipe (slower; older fp16 conversions can misbehave numerically on some GPUs)", ja: "現在のレシピで ckpt から fp16 を再生成（時間がかかります。旧版の fp16 は一部の GPU で数値問題があります）" }, lang)}
-                                onClick={() => convertPrecision(m.filename, "fp16", archHint)}
-                              >
-                                {t18({ zh: "重转 fp16", en: "Redo fp16", ja: "fp16再変換" }, lang)}
-                              </button>
-                            )}
-                            <button
-                              className="msst-convert-btn"
-                              disabled={anyConverting}
-                              title={t18({ zh: "从 ckpt 完整导出 fp32（较慢）", en: "Full fp32 export from the ckpt (slower)", ja: "ckpt から fp32 を完全エクスポート（時間がかかります）" }, lang)}
-                              onClick={() => convertPrecision(m.filename, "fp32", archHint)}
-                            >
-                              {t18({ zh: "补转 fp32", en: "Convert to fp32", ja: "fp32に変換" }, lang)}
-                            </button>
-                          </>
-                        ) : fp16Capable && !m.fp16_recipe_ok ? (
-                          // S68c: both variants installed but the fp16 lacks the current-recipe stamp
-                          // (`<stem>.fp16.recipe`) → offer a REFRESH (cheap, from the fp32 on disk).
-                          // Older builds converted roformer fp16 without the fp32 norm-stats
-                          // protection — those files can NaN on true-fp16 GPU kernels. A successful
-                          // reconvert stamps the recipe and this button disappears (§user).
-                          <button
-                            className="msst-convert-btn"
-                            disabled={anyConverting}
-                            title={t18({ zh: "用当前转换配方重新生成 fp16（旧版转换的 fp16 在部分显卡上有数值问题）", en: "Regenerate fp16 with the current recipe (older fp16 conversions can misbehave numerically on some GPUs)", ja: "現在のレシピで fp16 を再生成（旧版で変換した fp16 は一部の GPU で数値問題があります）" }, lang)}
-                            onClick={() => convertPrecision(m.filename, "fp16", archHint)}
-                          >
-                            {t18({ zh: "重转 fp16", en: "Redo fp16", ja: "fp16再変換" }, lang)}
-                          </button>
-                        ) : null}
                         {" "}{formatSize(m.size)}
                       </span>
                     </div>
@@ -304,8 +239,8 @@ interface ImportDialogProps {
 function ImportDialog({ lang, voiceType, onClose, onDone }: ImportDialogProps) {
   const [modelPath, setModelPath] = useState("");
   const [indexPath, setIndexPath] = useState("");
-  const [diffusionPath, setDiffusionPath] = useState("");
-  const [diffusionConfigPath, setDiffusionConfigPath] = useState("");
+  const diffusionPath = "";
+  const diffusionConfigPath = "";
   const [avatarPath, setAvatarPath] = useState("");
   const [vocoderConfigPath, setVocoderConfigPath] = useState("");
   const [modelName, setModelName] = useState("");
@@ -319,17 +254,17 @@ function ImportDialog({ lang, voiceType, onClose, onDone }: ImportDialogProps) {
     const filters = exts.includes("*")
       ? [{ name: "File", extensions: exts.filter((e) => e !== "*") }, { name: "All", extensions: ["*"] }]
       : [{ name: "File", extensions: exts }];
-    const path = await open({ title, filters });
-    return path ? (path as string) : "";
+    const path = exts.includes("onnx") ? await openModelSource({ title, extensions: ["onnx"] }) : await openSource({ title, filters });
+    return path ?? "";
   }, []);
 
   const handleBrowseModel = useCallback(async () => {
     const p = isVocoder
       ? await browse(
-          lang === "zh" ? "选择声码器权重 (.ckpt / .pt / .onnx)" : "Select vocoder checkpoint (.ckpt / .pt / .onnx)",
-          ["ckpt", "pt", "onnx", "*"],
+          lang === "zh" ? "选择 ONNX 及配套 JSON/NPY" : "Select ONNX and companion JSON/NPY",
+          ["onnx"],
         )
-      : await browse(lang === "zh" ? "选择模型文件 (.pth)" : "Select model file (.pth)", ["pth", "onnx"]);
+      : await browse(lang === "zh" ? "选择 ONNX 及配套 JSON" : "Select ONNX and companion JSON", ["onnx"]);
     if (p) {
       setModelPath(p);
       const filename = p.split(/[/\\]/).pop() ?? "";
@@ -349,7 +284,7 @@ function ImportDialog({ lang, voiceType, onClose, onDone }: ImportDialogProps) {
     const title = isRvcPick
       ? (lang === "zh" ? "选择索引文件 (.index)" : "Select index file (.index)")
       : (lang === "zh" ? "选择聚类/检索模型 (.pt / .pkl)" : "Select cluster/retrieval model (.pt / .pkl)");
-    const exts = isRvcPick ? ["index", "npy"] : ["pt", "pkl", "pickle", "npy"];
+    const exts = isRvcPick ? ["npy"] : ["pt", "pkl", "pickle", "npy"];
     const p = await browse(title, exts);
     if (p) setIndexPath(p);
   }, [browse, lang, voiceType]);
@@ -357,16 +292,6 @@ function ImportDialog({ lang, voiceType, onClose, onDone }: ImportDialogProps) {
   // SoVITS only: the separate shallow-diffusion model pair (.pt + config .yaml). The .yaml is
   // optional here — export_diffusion.py auto-resolves it next to the .pt (same stem → unique
   // .yaml in dir → config.yaml) and errors in Chinese when ambiguous.
-  const handleBrowseDiffusion = useCallback(async () => {
-    const p = await browse(lang === "zh" ? "选择扩散模型 (.pt)" : "Select diffusion model (.pt)", ["pt"]);
-    if (p) setDiffusionPath(p);
-  }, [browse, lang]);
-
-  const handleBrowseDiffusionConfig = useCallback(async () => {
-    const p = await browse(lang === "zh" ? "选择扩散配置 (.yaml)" : "Select diffusion config (.yaml)", ["yaml", "yml"]);
-    if (p) setDiffusionConfigPath(p);
-  }, [browse, lang]);
-
   const handleBrowseAvatar = useCallback(async () => {
     const p = await browse(lang === "zh" ? "选择角色头图" : "Select character avatar", ["png", "jpg", "jpeg", "bmp", "webp"]);
     if (p) setAvatarPath(p);
@@ -411,15 +336,14 @@ function ImportDialog({ lang, voiceType, onClose, onDone }: ImportDialogProps) {
     setImporting(false);
   }, [modelPath, modelName, voiceType, indexPath, diffusionPath, diffusionConfigPath, avatarPath, vocoderConfigPath, onDone, lang]);
 
-  const isRvc = voiceType === "rvc";
   const Z = (key: string) => {
     const map: Record<string, Record<string, string>> = {
       title: isVocoder
         ? { zh: "导入声码器", en: "Import Vocoder", ja: "ボコーダー取り込み" }
         : { zh: `导入 ${voiceType.toUpperCase()} 模型`, en: `Import ${voiceType.toUpperCase()} Model`, ja: `${voiceType.toUpperCase()} モデル取り込み` },
       model: isVocoder
-        ? { zh: "声码器权重 (.ckpt / .pt / .onnx，社区包内常为无后缀的 model 文件)", en: "Vocoder checkpoint (.ckpt / .pt / .onnx; community zips often name it just \"model\")", ja: "ボコーダー重み (.ckpt / .pt / .onnx。コミュニティ配布では拡張子なしの model の場合あり)" }
-        : { zh: "模型文件 (.pth)", en: "Model file (.pth)", ja: "モデルファイル (.pth)" },
+        ? { zh: "声码器 ONNX", en: "Vocoder ONNX", ja: "ボコーダー重み (.ckpt / .pt / .onnx。コミュニティ配布では拡張子なしの model の場合あり)" }
+        : { zh: "模型文件 (.onnx)", en: "Model file (.onnx)", ja: "モデルファイル (.onnx)" },
       vocoderCfg: { zh: "声码器配置 (config.json)  — 可留空自动查找", en: "Vocoder config (config.json) — blank = auto-detect", ja: "ボコーダー設定 (config.json) — 空欄で自動検出" },
       vocoderNote: {
         zh: "支持经典 NSF-HiFiGAN（如 openvpi 2022.12/2024.02 社区声码器及其微调产物）；PC-NSF（mini_nsf）暂不支持。导入后在 SoVITS 推理节点的「声码器」下拉中选用。",
@@ -445,11 +369,12 @@ function ImportDialog({ lang, voiceType, onClose, onDone }: ImportDialogProps) {
     <div className="rm-import-overlay" onClick={onClose}>
       <div className="rm-import-dialog" onClick={(e) => e.stopPropagation()}>
         <div className="rm-import-title">{Z("title")}</div>
+        <p className="rm-voice-hint">{t18({ zh: "导入 ONNX 时请同时选择同名 JSON 和配套 NPY。含浅扩散等附件的模型请导入完整 ZIP 模型包。", en: "Select ONNX together with its JSON and NPY companions. Use a complete model ZIP for diffusion attachments.", ja: "ONNX と JSON・NPY をまとめて選択してください。拡散の付属データは完全なモデル ZIP で取り込んでください。" }, lang)}</p>
 
         {err && <div className="rm-import-error">{err}</div>}
 
         <div className="rm-import-field">
-          <label>{Z("model")} <span className="rm-required">{Z("required")}</span></label>
+          <label>ONNX <span className="rm-required">{Z("required")}</span></label>
           <div className="rm-import-row">
             <input type="text" readOnly value={modelPath} placeholder="..." className="rm-import-path" />
             <button onClick={handleBrowseModel}>{Z("browseBtn")}</button>
@@ -471,7 +396,7 @@ function ImportDialog({ lang, voiceType, onClose, onDone }: ImportDialogProps) {
 
         {!isVocoder && (
         <div className="rm-import-field">
-          <label>{isRvc ? Z("index") : Z("cluster")}</label>
+          <label>NPY</label>
           <div className="rm-import-row">
             <input type="text" readOnly value={indexPath} placeholder="..." className="rm-import-path" />
             <button onClick={handleBrowseIndex}>{Z("browseBtn")}</button>
@@ -479,26 +404,6 @@ function ImportDialog({ lang, voiceType, onClose, onDone }: ImportDialogProps) {
         </div>
         )}
 
-        {!isRvc && !isVocoder && (
-          <>
-            <div className="rm-import-field">
-              <label>{Z("diffusion")}</label>
-              <div className="rm-import-row">
-                <input type="text" readOnly value={diffusionPath} placeholder="..." className="rm-import-path" />
-                <button onClick={handleBrowseDiffusion}>{Z("browseBtn")}</button>
-              </div>
-            </div>
-            {diffusionPath && (
-              <div className="rm-import-field">
-                <label>{Z("diffusionCfg")}</label>
-                <div className="rm-import-row">
-                  <input type="text" readOnly value={diffusionConfigPath} placeholder="..." className="rm-import-path" />
-                  <button onClick={handleBrowseDiffusionConfig}>{Z("browseBtn")}</button>
-                </div>
-              </div>
-            )}
-          </>
-        )}
 
         {!isVocoder && (
         <div className="rm-import-field">
@@ -792,11 +697,11 @@ function VoiceModelsTab({ lang }: { lang: string }) {
   // S78 batch 7: import a `.zip` model package (the Export counterpart). Rust figures the registry
   // type from the manifest, so afterwards we jump to that tab so the imported model is visible.
   const handleImportPackage = useCallback(async () => {
-    const file = await open({
+    const file = await openSource({
       title: t18({ zh: "导入模型包 (.zip)", en: "Import model package (.zip)", ja: "モデルパッケージを取り込み (.zip)" }, lang),
       filters: [{ name: "Utai Model / Zip", extensions: ["zip"] }],
     });
-    if (!file || typeof file !== "string") return;
+    if (!file) return;
     try {
       const outcome = await invoke<{ entry: VoiceModelEntry; warnings: string[] }>(
         "import_model_package",
@@ -923,9 +828,9 @@ function VoiceModelsTab({ lang }: { lang: string }) {
         {voiceType === "vocoder" && models.length === 0 && (
           <p className="msst-empty">
             {t18({
-              zh: "尚无自定义声码器——可在训练页微调后保存，或导入社区声码器（ckpt/onnx）",
-              en: "No custom vocoders yet — fine-tune one on the training page, or import a community vocoder (ckpt/onnx)",
-              ja: "カスタムボコーダーはまだありません — トレーニングページで微調整して保存するか、コミュニティボコーダー（ckpt/onnx）を取り込めます",
+              zh: "尚无自定义声码器——请导入 ONNX 和配套 JSON/NPY，或完整 ZIP 模型包",
+              en: "No custom vocoders yet — import ONNX with its JSON/NPY companions, or a complete model ZIP",
+              ja: "カスタムボコーダーはまだありません — ONNX と JSON・NPY、または完全なモデル ZIP を取り込んでください",
             }, lang)}
           </p>
         )}
@@ -941,8 +846,8 @@ function VoiceModelsTab({ lang }: { lang: string }) {
             <div key={m.name} className="rm-voice-item">
               {!isVocoder && (
               <VoiceAvatar path={m.avatar_path} name={m.name} onSet={async () => {
-                const file = await open({ title: lang === "zh" ? "选择角色头图" : "Select avatar", filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "bmp", "webp"] }] });
-                if (file) await setAvatar(m.name, file as string);
+                const file = await openSource({ title: lang === "zh" ? "选择角色头图" : "Select avatar", filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "bmp", "webp"] }] });
+                if (file) await setAvatar(m.name, file);
               }} />
               )}
               <div className="rm-voice-item-info">
@@ -1123,12 +1028,12 @@ function VoiceExportButton({ m, voiceType, lang, picking, onPicking }: {
 
   const zipFlow = useCallback(async () => {
     if (busy || !guardBusyModel()) return;
-    const dest = await save({
+    const dest = await saveTarget({
       title: t18({ zh: "导出模型为 .zip", en: "Export model as .zip", ja: "モデルを .zip に書き出し" }, lang),
-      defaultPath: `${sanitizeExportName(m.name)}.zip`,
+      defaultName: `${sanitizeExportName(m.name)}.zip`,
       filters: [{ name: "Zip", extensions: ["zip"] }],
     });
-    if (!dest || typeof dest !== "string") return;
+    if (!dest) return;
     setBusy(true);
     try {
       await invoke("export_model", { name: m.name, modelType: voiceType, destPath: dest });
@@ -1146,11 +1051,10 @@ function VoiceExportButton({ m, voiceType, lang, picking, onPicking }: {
   const communityFlow = useCallback(async () => {
     if (busy || !guardBusyModel()) return;
     // community format = plain files, no zip (user 2026-08-31) ⇒ a folder picker
-    const dest = await open({
-      directory: true,
+    const dest = await openDestDir({
       title: t18({ zh: "选择社区格式的导出文件夹", en: "Pick a folder for the community-format files", ja: "コミュニティ形式の書き出し先フォルダーを選択" }, lang),
     });
-    if (!dest || typeof dest !== "string") return;
+    if (!dest) return;
     setBusy(true);
     try {
       const files = await invoke<string[]>("export_model_community", { name: m.name, modelType: voiceType, destDir: dest });
@@ -1198,8 +1102,8 @@ function VoiceExportButton({ m, voiceType, lang, picking, onPicking }: {
           disabled={busy || communityOk !== true}
           onClick={() => { onPicking(false); void communityFlow(); }}
           title={communityOk === true
-            ? t18({ zh: "导出社区通用格式到文件夹（不打包）", en: "Community-standard files into a plain folder (no zip)", ja: "コミュニティ標準形式でフォルダーに書き出し（zip なし）" }, lang)
-            : t18({ zh: "没有可用的社区源：v0.12 起导入模型会保留源 .pth（此模型更早导入，或当初就是 ONNX）——重新导入一次即可解锁；本机训练的模型请在训练页的存档里导出", en: "No community source: since v0.12 importing a model retains its source .pth (this one predates that, or was imported as bare ONNX) — re-import it once to unlock; locally trained models export from the training page's archive", ja: "コミュニティソースがありません：v0.12 以降のインポートは元の .pth を保持します（このモデルはそれ以前、または ONNX 直接インポート）——一度再インポートすると有効になります。ローカル学習モデルは学習ページのアーカイブから書き出してください" }, lang)}
+            ? t18({ zh: "复制原始权重到文件夹；RVC 不生成 FAISS 索引，索引矩阵请用 UTAI ZIP 保留", en: "Copy original weights to a folder; RVC exports no FAISS index. Use UTAI ZIP to retain NPY.", ja: "元の重みをフォルダーにコピー。RVC の FAISS 索引は生成しません。NPY の保持には UTAI ZIP を使用してください。" }, lang)
+            : t18({ zh: "没有保留可导出的原始权重。请使用 UTAI ZIP 模型包导出。", en: "No retained source weights are available. Export a UTAI model ZIP instead.", ja: "元の重みが保持されていません。UTAI モデル ZIP として書き出してください。" }, lang)}
         >
           {t18({ zh: "社区格式（文件夹）", en: "Community format (folder)", ja: "コミュニティ形式（フォルダー）" }, lang)}
         </button>
@@ -1313,7 +1217,7 @@ function VoiceAuditionButton({ m, voiceType, lang, spk }: { m: VoiceModelEntry; 
         title={t18(
           phase === "playing"
             ? { zh: "停止", en: "Stop", ja: "停止" }
-            : { zh: "试听（同训练页口径：裸配方渲染打包干声片段）", en: "Audition (training-page recipe: bare render of the bundled dry clip)", ja: "試聴（トレーニングページと同条件：バンドル済みドライ音声を素の設定でレンダリング）" },
+            : { zh: "试听（渲染内置干声片段）", en: "Audition (render the bundled dry clip)", ja: "試聴（バンドル済みドライ音声をレンダリング）" },
           lang,
         )}
         onClick={() => void start()}

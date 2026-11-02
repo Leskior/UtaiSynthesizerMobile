@@ -133,6 +133,8 @@ export function OverviewMap() {
 
     const dpr = devicePixelRatio;
     const { width, height } = canvas.getBoundingClientRect();
+    // The overview is hidden on phones; a zero-sized OffscreenCanvas cannot be drawn.
+    if (width <= 0 || height <= 0) return;
     const cw = Math.round(width * dpr);
     const ch = Math.round(height * dpr);
     if (canvas.width !== cw || canvas.height !== ch) {

@@ -1285,6 +1285,150 @@ fn ort_determinism(
     Ok(b)
 }
 
+/// [utai-android-ep-chain] Android execution-provider chain.
+///
+/// The maven `onnxruntime-android` build we ship (1.24.3) contains exactly three
+/// execution providers: CPU (MLAS), NNAPI, XNNPACK. Every session used to register
+/// `[CPU]` alone, leaving both accelerators idle. XNNPACK in particular is a real
+/// kernel library for Conv/Gemm/MatMul, and ORT's own guidance is to use it on ARM
+/// and x86 Android; NNAPI reaches the device NPU/GPU through the platform driver.
+///
+/// Order matters: ORT asks each provider in turn whether it can take a node, so the
+/// accelerators go first and MLAS catches everything they refuse (SoVITS is Conv1d
+/// heavy, and XNNPACK's Conv support is Conv2D-shaped — a lot of the graph will fall
+/// through to MLAS, which is fine and is exactly why CPU stays in the chain).
+///
+/// Registration is deliberately NOT `error_on_failure`: a device without an NNAPI
+/// driver, or an API level below 29 where the NNAPI flags are unsupported, must
+/// degrade to plain CPU rather than fail the render.
+///
+/// `UTAI_ANDROID_EP` switches the chain at runtime for A/B measurement:
+///   unset / "auto" -> XNNPACK, NNAPI, CPU
+///   "off" / "cpu"  -> CPU only (pre-patch behaviour)
+///   "xnnpack"      -> XNNPACK, CPU
+///   "nnapi"        -> NNAPI, CPU
+// [utai-android-ep-mode] A/B switch + one-shot EP availability report.
+/// Where the A/B switch lives.
+///
+/// Android apps get no environment variables from the outside, so a strict
+/// same-binary A/B of the accelerator chain (`auto` vs `off`) used to require a
+/// rebuild + reinstall per measurement. The host can instead drop a one-word
+/// file into the 9p share (`D:\Program Files\Tencent\AndrowsData\app\utai-data\ep_mode.txt`,
+/// seen inside the guest as `/data/share/utai-data/ep_mode.txt`) and relaunch:
+/// the next start builds every session with that chain.
+///
+/// Precedence: `UTAI_ANDROID_EP` (if set) > the share file > `auto`.
+fn android_ep_mode() -> String {
+    static DEVICE_ABI: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let abi = DEVICE_ABI.get_or_init(|| {
+        std::process::Command::new("/system/bin/getprop")
+            .arg("ro.product.cpu.abi").output().ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .unwrap_or_default()
+    });
+    let requested = std::env::var("UTAI_ANDROID_EP").ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| std::fs::read_to_string("/data/share/utai-data/ep_mode.txt").ok())
+        .unwrap_or_else(|| "auto".to_string()).trim().to_ascii_lowercase();
+    let effective = super::android_policy::effective_mode(&requested, std::env::consts::ARCH, abi);
+    if effective != requested {
+        static LOGGED: std::sync::Once = std::sync::Once::new();
+        LOGGED.call_once(|| tracing::warn!(
+            "ARM native bridge on {abi}: automatic inference uses XNNPACK -> CPU; NNAPI disabled after translated-driver heap corruption"
+        ));
+    }
+    effective.to_string()
+}
+
+/// Report, once per process, which accelerators this ORT build exposes.
+///
+/// `is_ep_available` asks ORT's `GetAvailableProviders`, so this distinguishes
+/// "the EP registered but had nothing to do" from "the library never shipped it"
+/// — without it, a chain that silently degraded to CPU is indistinguishable from
+/// a chain that simply found no eligible nodes.
+fn log_android_ep_availability() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if LOGGED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    /// True iff ORT accepts this provider on a real session builder.
+    fn probe(build: fn() -> ort::ep::ExecutionProviderDispatch) -> bool {
+        match Session::builder() {
+            Ok(builder) => builder
+                .with_execution_providers([build().error_on_failure()])
+                .is_ok(),
+            Err(_) => false,
+        }
+    }
+    let xnn = probe(|| ort::ep::XNNPACK::default().build());
+    let nnapi = probe(|| ort::ep::NNAPI::default().with_disable_cpu(true).build());
+    let cpu = probe(|| ort::ep::CPU::default().build());
+    // eprintln, not tracing: see the doc comment on the module patch — logcat
+    // truncates the tracing-prefixed lines before the interesting part.
+    eprintln!(
+        "[ep] available xnnpack={} nnapi={} cpu={} mode={}",
+        xnn, nnapi, cpu, android_ep_mode()
+    );
+}
+
+fn android_ep_chain() -> Vec<ort::ep::ExecutionProviderDispatch> {
+    let mode = android_ep_mode();
+    log_android_ep_availability();
+    let cpu_only = mode == "off" || mode == "cpu" || mode == "none";
+    let want_xnn = !cpu_only && (mode.is_empty() || mode == "auto" || mode.contains("xnn"));
+    let want_nnapi = !cpu_only && (mode.is_empty() || mode == "auto" || mode.contains("nnapi"));
+
+    let mut chain: Vec<ort::ep::ExecutionProviderDispatch> = Vec::new();
+    if want_xnn {
+        // XNNPACK runs its own intra-op pool; leave the size at its default (one
+        // thread per core) and let `UTAI_ORT_INTRA_THREADS` tune the ORT pool if the
+        // two start fighting — measured via the selftest RTF, not guessed.
+        chain.push(ort::ep::XNNPACK::default().build());
+    }
+    if want_nnapi {
+        // disable_cpu: NNAPI's own CPU fallback is slower than MLAS, so unsupported
+        // nodes should come back to ORT instead of running in the NNAPI driver.
+        chain.push(ort::ep::NNAPI::default().with_disable_cpu(true).build());
+    }
+    chain.push(ort::ep::CPU::default().build());
+    chain
+}
+
+/// The provider chain for a CPU-class session. Android gets the accelerator chain
+/// above; every other target keeps the exact single-CPU registration it shipped with.
+fn cpu_ep_dispatch() -> Vec<ort::ep::ExecutionProviderDispatch> {
+    #[cfg(target_os = "android")]
+    {
+        android_ep_chain()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        vec![ort::ep::CPU::default().build()]
+    }
+}
+
+/// One-line description of the chain for the stage logs, so a community log shows
+/// whether the accelerators were attempted at all.
+fn ep_chain_label() -> String {
+    #[cfg(target_os = "android")]
+    {
+        let mode = android_ep_mode();
+        if mode == "off" || mode == "cpu" || mode == "none" {
+            return "CPU only (UTAI_ANDROID_EP)".to_string();
+        }
+        if mode.is_empty() || mode == "auto" {
+            return "XNNPACK -> NNAPI -> CPU".to_string();
+        }
+        return format!("{} (UTAI_ANDROID_EP) -> CPU", mode);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        "CPU".to_string()
+    }
+}
+
 fn base_builder(mem_pattern: bool) -> Result<ort::session::builder::SessionBuilder> {
     let builder = Session::builder()
         .map_err(|e| UtaiError::Inference(format!("Session builder: {}", e)))?
@@ -1381,10 +1525,14 @@ fn build_session(
 
     let label = match device {
         DeviceConfig::Cpu => {
+            // [utai-android-ep-chain] `cpu_ep_dispatch()` returns [CPU] on desktop and the
+            // XNNPACK -> NNAPI -> CPU chain on Android. Accelerator registration is silent
+            // (no `.error_on_failure()`), so a device that cannot provide either one still
+            // runs on MLAS exactly as before this patch.
             builder = builder
-                .with_execution_providers([ort::ep::CPU::default().build()])
+                .with_execution_providers(cpu_ep_dispatch())
                 .map_err(|e| UtaiError::Inference(format!("CPU EP: {}", e)))?;
-            tracing::info!("ONNX device=CPU");
+            tracing::info!("ONNX device=CPU (chain: {})", ep_chain_label());
             "CPU".to_string()
         }
         // Explicit GPU selection: make registration failure a HARD error (no silent CPU
@@ -1398,6 +1546,14 @@ fn build_session(
             // in this session is asking for something this process cannot do; Settings already
             // shows the "restart required" hint, and this is the guard that keeps a render started
             // BEFORE that restart from taking the whole app down. Same predicate as build_session_auto.
+            // Android's bundled ORT has CPU, XNNPACK and NNAPI, but no DirectML. Registering it
+            // here is the same NULL dereference Auto would hit (SEGV, fault addr 0x0). Report
+            // it as an ordinary error the UI can render instead of taking the process down.
+            if cfg!(target_os = "android") {
+                return Err(UtaiError::Inference(
+                    "DML_UNSUPPORTED_ON_ANDROID".to_string(),
+                ));
+            }
             if crate::ort_build_is_cuda() {
                 return Err(UtaiError::Inference("DML_NEEDS_RESTART".to_string()));
             }
@@ -1437,6 +1593,13 @@ fn build_session(
                         "CUDA_UNSUPPORTED_GPU: sm_{maj}{min}"
                     )));
                 }
+            }
+            // [utai-android-ep] No CUDA EP in the Android ORT build either; refuse before
+            // the registration that would dereference a NULL OrtApi pointer.
+            if cfg!(target_os = "android") {
+                return Err(UtaiError::Inference(
+                    "CUDA_UNSUPPORTED_ON_ANDROID".to_string(),
+                ));
             }
             builder = builder
                 .with_execution_providers([cuda_ep(Some(*device_id as i32))
@@ -1483,7 +1646,15 @@ fn build_session_auto(path: &Path, mem_pattern: bool, auto_gpu: Option<u32>) -> 
             auto_gpu.unwrap_or_default()
         );
     }
-    let skip_cuda = matches!(preferred_vendor, Some(v) if v != "nvidia")
+    // Android's bundled ORT has CPU, XNNPACK and NNAPI, but no CUDA or DirectML.
+    // `ort`'s with_execution_providers resolves each EP through GetExecutionProviderApi and
+    // DEREFERENCES the result; for an EP this .so does not contain that is NULL, i.e. an
+    // unconditional SIGSEGV — verified on-device: render crashed at
+    // build_session_auto+259 with "Fatal signal 11 (SEGV_MAPERR), fault addr 0x0".
+    // Skip these desktop EP probes on Android; Auto's final tier uses android_ep_chain().
+    let android_cpu_only = cfg!(target_os = "android");
+    let skip_cuda = android_cpu_only
+        || matches!(preferred_vendor, Some(v) if v != "nvidia")
         || AUTO_CUDA_POISONED.load(Ordering::Relaxed);
     if skip_cuda {
         tracing::debug!(
@@ -1563,7 +1734,9 @@ fn build_session_auto(path: &Path, mem_pattern: bool, auto_gpu: Option<u32>) -> 
     // ⚠ The negation of the SAME question, not a second rule: an UNCLASSIFIED build tag
     // (`dev/system (…)` / `system PATH`) answers "not CUDA" and therefore probes DML — see
     // `crate::ort_build_is_cuda` for why that fail-open is deliberate and what it costs.
-    let try_dml = !crate::ort_build_is_cuda();
+    // [utai-android-ep] Same reasoning as skip_cuda above: the DirectML probe is the other
+    // NULL-dereference on Android, so it must be skipped there too.
+    let try_dml = !crate::ort_build_is_cuda() && !android_cpu_only;
     let dml = if try_dml {
         let mut dml_ep = ort::ep::DirectML::default();
         if let Some(idx) = auto_gpu {
@@ -1607,11 +1780,14 @@ fn build_session_auto(path: &Path, mem_pattern: bool, auto_gpu: Option<u32>) -> 
         Err(e) => tracing::debug!("ONNX device=Auto: DirectML unavailable ({e}); falling back to CPU"),
     }
 
+    // [utai-android-ep-chain] Auto's last tier. On Android this is not "plain CPU" any
+    // more: `cpu_ep_dispatch()` puts XNNPACK and NNAPI in front of MLAS, so Auto lands on
+    // the accelerated chain when no GPU EP exists (which is always, on Android).
     let builder = base_builder(mem_pattern)?
-        .with_execution_providers([ort::ep::CPU::default().build()])
+        .with_execution_providers(cpu_ep_dispatch())
         .map_err(|e| UtaiError::Inference(format!("CPU EP: {}", e)))?;
     let session = commit(builder, path)?;
-    tracing::info!("ONNX device=Auto → using CPU");
+    tracing::info!("ONNX device=Auto → using CPU (chain: {})", ep_chain_label());
     Ok((session, "CPU (Auto)".to_string()))
 }
 

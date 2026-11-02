@@ -7,7 +7,7 @@
 // time signature + (ustx only) vibrato. Pitch is the SCORE pitch — vocalParams.transpose is a RENDER
 // knob and must not bake into the exported notes. Notes outside the segment box are exported too: they
 // are user data the render also consumes (buildScoreTriples takes the full array).
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../invoke";
 import type { Track, VibratoSpec } from "../../types/project";
 import { useProjectStore } from "../../store/project";
 import { isBreathLyric, isRestLyric, vocalTokens, DEFAULT_BREATH_TOKEN, DEFAULT_REST_TOKEN } from "../vocalNotes";

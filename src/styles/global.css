@@ -176,3 +176,53 @@ input:focus, select:focus {
 /* No global range styling: the old 14px solid-circle thumb here was the banned
  * "abstract dot" look. Every slider goes through ParamSlider (.sep-overlap in
  * NodeShell.css — self-contained appearance/track/thumb) or a custom component. */
+
+/* Shared dialog checkbox controls. */
+.training-check-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+/* Angular checkbox — square, themed, custom check mark (no default OS control).
+ * Shared by the params check rows AND the S41 audition keep-checkboxes (single
+ * source — do not restyle per-site). */
+.training-check-row input[type="checkbox"]{
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+  cursor: pointer;
+}
+.training-check-row input[type="checkbox"]:hover{
+  border-color: var(--accent-primary-dim);
+}
+.training-check-row input[type="checkbox"]:checked{
+  background: var(--accent-primary-dim);
+  border-color: var(--accent-primary);
+}
+.training-check-row input[type="checkbox"]:checked::after{
+  content: "";
+  /* flex-centered in the box; translateY nudges for the tick's downward visual
+   * weight (both strokes sit on the lower-right). No hard-coded left/top. */
+  width: 3px;
+  height: 7px;
+  border: solid var(--text-inverse);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.training-check-row input[type="checkbox"]:disabled{
+  opacity: 0.45;
+  cursor: default;
+}

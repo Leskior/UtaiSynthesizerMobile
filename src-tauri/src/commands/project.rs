@@ -33,12 +33,28 @@ fn path_hash(s: &str) -> String {
 /// MISSING on disk (skipped) so the frontend can warn the user instead of a clean "saved".
 #[tauri::command]
 pub async fn save_project_archive(
+    app: tauri::AppHandle,
     usp_path: String,
     project_json: String,
     copies: Vec<FileCopy>,
 ) -> Result<Vec<String>, String> {
     use std::io::Write;
-    let final_path = PathBuf::from(&usp_path);
+    // [utai-android-saf] A `content://` destination cannot be renamed into place (SAF has no
+    // rename at all), so the archive is always built beside the app and then copied into
+    // whatever the user picked. For a plain path this degenerates to a single rename.
+    let saf = crate::util::is_content_uri(&usp_path);
+    let final_path = if saf {
+        std::env::temp_dir().join(format!(
+            "utai_project_{}_{}.usp",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ))
+    } else {
+        PathBuf::from(&usp_path)
+    };
     let mut tmp = final_path.clone().into_os_string();
     tmp.push(".tmp");
     let tmp_path = PathBuf::from(tmp);
@@ -70,11 +86,20 @@ pub async fn save_project_archive(
         zip.finish().map_err(|e| format!("finalize archive: {e}"))?;
     }
 
-    std::fs::rename(&tmp_path, &final_path).map_err(|e| {
+    crate::util::rename_with_retry(&tmp_path, &final_path, "project archive").map_err(|e| {
         let _ = std::fs::remove_file(&tmp_path); // don't strand a .usp.tmp if the rename fails (target locked)
-        format!("finalize {}: {e}", final_path.display())
+        e
     })?;
-    tracing::info!("Project archive saved: {}", final_path.display());
+    if saf {
+        // The staged archive becomes the destination; a failed copy must not leave the user
+        // believing the project was saved.
+        let copied = crate::util::copy_file_to_dest(&app, &final_path, &usp_path);
+        let _ = std::fs::remove_file(&final_path);
+        copied.map_err(|e| format!("finalize {usp_path}: {e}"))?;
+        tracing::info!("Project archive saved to {}", usp_path);
+    } else {
+        tracing::info!("Project archive saved: {}", final_path.display());
+    }
     Ok(missing)
 }
 
@@ -84,6 +109,7 @@ pub async fn save_project_archive(
 /// (re-extracted on reopen) and swept with the rest of the cache.
 #[tauri::command]
 pub async fn open_project_archive(
+    app: tauri::AppHandle,
     state: State<'_, Arc<AppState>>,
     usp_path: String,
 ) -> Result<OpenedProject, String> {
@@ -106,8 +132,17 @@ pub async fn open_project_archive(
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|e| format!("create work dir: {e}"))?;
 
+    // [utai-android-saf] zip needs a seekable real file, so a `content://` source is copied into
+    // the cache first. `temp_read` owns that copy and is removed once the archive is unpacked —
+    // on the failure path too, or every failed open would leak a full project archive.
+    let (read_path, temp_read) = if crate::util::is_content_uri(&usp_path) {
+        let tmp = crate::util::materialize_for_read(&app, &usp_path, &state.cache_dir)?;
+        (tmp.clone(), Some(tmp))
+    } else {
+        (PathBuf::from(&usp_path), None)
+    };
     let extract = || -> Result<String, String> {
-        let file = std::fs::File::open(&usp_path).map_err(|e| format!("open {usp_path}: {e}"))?;
+        let file = std::fs::File::open(&read_path).map_err(|e| format!("open {usp_path}: {e}"))?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("read archive: {e}"))?;
 
         let mut project_json = String::new();
@@ -144,7 +179,11 @@ pub async fn open_project_archive(
         Ok(project_json)
     };
 
-    let project_json = match extract() {
+    let extracted = extract();
+    if let Some(tmp) = temp_read {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    let project_json = match extracted {
         Ok(j) => j,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&staging);
@@ -208,7 +247,11 @@ pub async fn prune_usp_work(state: State<'_, Arc<AppState>>, keep_dir: String) -
 /// Whether a path currently exists on disk. Used so a plain Save doesn't silently re-create the
 /// project archive at a path the user has deleted/moved — it falls through to Save As instead.
 #[tauri::command]
-pub fn path_exists(path: String) -> bool {
+pub async fn path_exists(app: tauri::AppHandle, path: String) -> bool {
+    if crate::util::is_content_uri(&path) {
+        return crate::android_files::android_document_info(app, path).await
+            .map(|info| info.exists).unwrap_or(false);
+    }
     std::path::Path::new(&path).exists()
 }
 

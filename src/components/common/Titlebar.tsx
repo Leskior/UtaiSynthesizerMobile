@@ -4,8 +4,6 @@ import { open as openUrl } from "@tauri-apps/plugin-shell";
 import { useProjectStore } from "../../store/project";
 import { useAppStore } from "../../store/app";
 import { routeUndo, routeRedo, routeCanUndo, routeCanRedo } from "../../store/history";
-import { useTrainingStore } from "../../store/training";
-import { isRunningState } from "../../lib/training/liveRun";
 import { useTranslation } from "react-i18next";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { newProjectFile, openProjectFile, saveProjectFile, saveProjectFileAs } from "../../lib/project/projectFile";
@@ -15,6 +13,9 @@ import { copySelectedSegments, cutSelectedSegments, pasteWithFeedback, clipboard
 import { ExportAudioDialog } from "./ExportAudioDialog";
 import { ExportScoreDialog } from "./ExportScoreDialog";
 import "./Titlebar.css";
+import { useWorkspaceStore } from "../../store/workspace";
+import { ActionSheet } from "./ActionSheet";
+import { Icon } from "./Icon";
 
 // S64 — Help/community links (the "?" titlebar control). External URLs open in the system browser
 // via plugin-shell; the project GitHub is also the update source (commands/update.rs).
@@ -37,11 +38,13 @@ const guideUrl = (lang: string): string =>
   lang === "zh" || lang === "ja" ? GUIDE_URLS[lang] : GUIDE_URLS.en;
 
 export function Titlebar() {
+  const moreOpen = useWorkspaceStore(s => s.moreOpen);
+  const setMoreOpen = useWorkspaceStore(s => s.setMoreOpen);
+  const [menuPage, setMenuPage] = useState<"project" | "edit" | "help">("project");
   const { t, i18n } = useTranslation();
   const { name, dirty } = useProjectStore();
   const trackCount = useProjectStore((s) => s.tracks.length);
-  const { toggleTrainingPage, trainingPageOpen, toggleModelManager, modelManagerOpen, toggleLogViewer, logViewerOpen, toggleSettings, settingsOpen } = useAppStore();
-  const trainingState = useTrainingStore((s) => s.snapshot.state);
+  const { toggleModelManager, modelManagerOpen, toggleLogViewer, logViewerOpen, toggleSettings, settingsOpen } = useAppStore();
   // The Edit menu's enablement is read via routeCanUndo/routeCanRedo when the menu opens (opening it
   // sets editMenu → re-render), so it reflects whichever stack is active (the workflow editor's
   // modal-local stack while open, else the timeline) without a live subscription.
@@ -64,7 +67,6 @@ export function Titlebar() {
     { label: t("help.discord"), onClick: () => void openUrl(HELP_LINKS.discord).catch(() => {}) },
   ];
 
-  const isTraining = isRunningState(trainingState);
 
   const fileItems: MenuItem[] = [
     { label: t("menu.new"), shortcut: "Ctrl+N", onClick: () => void newProjectFile() },
@@ -123,9 +125,19 @@ export function Titlebar() {
 
   return (
     <header className="titlebar">
+      <div className="mobile-project-header">
+        <button className="mobile-brand" aria-label={t("mobile.projectMenu")} onClick={() => { setMenuPage("project"); setMoreOpen(true); }}>U<span>TAI</span><i />{appVersion && <small className="brand-version">v{appVersion}</small>}</button>
+        <button className="mobile-project-name" onClick={() => { setMenuPage("project"); setMoreOpen(true); }}>
+          <span>{name || t("untitled")}{dirty && <i className="dirty-dot" />}</span>
+          <small>{t(dirty ? "mobile.unsaved" : "mobile.studio")}</small>
+        </button>
+        <button className="chrome-icon header-undo" aria-label={t("menu.undo")} onClick={() => routeUndo()}><Icon name="undo" /></button>
+        <button className="chrome-icon header-save" disabled={trackCount === 0} aria-label={t("menu.save")} onClick={() => void saveProjectFile()}><Icon name="save" /></button>
+      </div>
       <div className="titlebar-left">
         <span className="titlebar-brand">
           UTAI<span className="titlebar-brand-sub">SYNTHESIZER</span>
+          {appVersion && <small className="brand-version">v{appVersion}</small>}
         </span>
         <nav className="titlebar-menu">
           <button
@@ -170,20 +182,6 @@ export function Titlebar() {
         </span>
       </div>
 
-      <div className="titlebar-right">
-        {isTraining && (
-          <span className="training-indicator">
-            <span className="pulse-dot" />
-            {t("training.active")}
-          </span>
-        )}
-        <button
-          className={`titlebar-btn ${trainingPageOpen ? "active" : ""}`}
-          onClick={toggleTrainingPage}
-        >
-          {t("titlebar.training")}
-        </button>
-      </div>
 
       {fileMenu && (
         <ContextMenu x={fileMenu.x} y={fileMenu.y} items={fileItems} onClose={() => setFileMenu(null)} />
@@ -196,6 +194,15 @@ export function Titlebar() {
       )}
       {exportAudioOpen && <ExportAudioDialog onClose={() => setExportAudioOpen(false)} />}
       {exportScoreOpen && <ExportScoreDialog onClose={() => setExportScoreOpen(false)} />}
+      {moreOpen && <ActionSheet title={t("mobile.projectMenu")} onClose={() => setMoreOpen(false)} className="project-menu-sheet">
+        <div className="sheet-project-summary"><span className="mono">UTAI / STUDIO</span><strong>{name || t("untitled")}</strong><small>{t("mobile.trackCount", { count: trackCount })} · {t(dirty ? "mobile.unsaved" : "mobile.studio")}</small></div>
+        <div className="sheet-tabs">{(["project", "edit", "help"] as const).map(page => <button key={page} className={menuPage === page ? "active" : ""} onClick={() => setMenuPage(page)}>{t(page === "project" ? "menu.file" : page === "edit" ? "menu.edit" : "help.title")}</button>)}</div>
+        <div className="sheet-menu-items">{(menuPage === "project" ? fileItems : menuPage === "edit" ? editItems : helpItems).map((item, i) => <button key={i} disabled={item.disabled} onClick={() => { setMoreOpen(false); item.onClick(); }}><span>{item.label}</span><Icon name="chevron" size={16} /></button>)}</div>
+        <div className="sheet-utilities">
+          <button onClick={() => { setMoreOpen(false); useAppStore.setState({ settingsOpen: true, modelManagerOpen: false, logViewerOpen: false }); }}><Icon name="settings" />{t("menu.settings")}</button>
+          <button onClick={() => { setMoreOpen(false); useAppStore.setState({ logViewerOpen: true, settingsOpen: false, modelManagerOpen: false }); }}><Icon name="log" />{t("titlebar.log")}</button>
+        </div>
+      </ActionSheet>}
     </header>
   );
 }

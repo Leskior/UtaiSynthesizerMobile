@@ -245,6 +245,7 @@ pub fn asset_pack_status(state: State<'_, Arc<AppState>>) -> Vec<AssetPackStatus
     let active = ASSET_DL_PACK.lock().clone();
     PACKS
         .iter()
+        .filter(|p| !p.id.starts_with("training-"))
         .map(|p| {
             let missing: Vec<&AssetFile> =
                 p.files.iter().filter(|f| !dest_path(&models_dir, f.rel).exists()).collect();
@@ -329,6 +330,9 @@ pub async fn download_asset_pack(
     id: String,
     hf_base: Option<String>,
 ) -> Result<(), String> {
+    if id.starts_with("training-") {
+        return Err("ANDROID_PYTHON_UNSUPPORTED".into());
+    }
     if ASSET_DL_ACTIVE.swap(true, Ordering::SeqCst) {
         return Err("ASSET_DL_BUSY".to_string());
     }

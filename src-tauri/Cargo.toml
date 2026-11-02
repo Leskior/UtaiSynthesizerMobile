@@ -14,7 +14,9 @@ license = "AGPL-3.0-only"
 
 [lib]
 name = "utai_lib"
-crate-type = ["lib", "staticlib", "cdylib"]
+# Android loads the cdylib; the desktop executable links the Rust library.
+# No iOS target is maintained here, so avoid the unused multi-GB static archive.
+crate-type = ["lib", "cdylib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -25,12 +27,13 @@ tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-window-state = "2"
-# S64 release: in-app update check + install from GitHub Releases (Rust-side UpdaterBuilder so the
-# endpoint list can follow the user's GH-mirror setting at runtime). No process plugin needed: on
-# Windows install() exits the app and the NSIS /UPDATE run relaunches it.
-tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# [utai-android-saf] Android has no raw IPC body (tauri::ipc::InvokeBody is ALWAYS Json there, and the
+# postMessage channel only carries strings), so the PCM chunk hop ships base64 — which is exactly what
+# Tauri's own InvokeBody docs recommend ("consider passing raw bytes as a base64 String"). Desktop
+# keeps the zero-copy raw-body path and never touches this crate.
+base64 = "0.22"
 ort = { version = "2.0.0-rc.12", features = ["load-dynamic", "preload-dylibs"] }
 ndarray = "0.16"
 ndarray-npy = "0.9"
@@ -54,12 +57,13 @@ rustfft = "6.2"
 rayon = "1.10"
 zip = "2"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
-reqwest = { version = "0.12", features = ["stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls", "charset", "http2"] }
 futures-util = "0.3"
 # S42 embedded-runtime packs: sha256 part verification + .tar.zst pack extraction
 sha2 = "0.10"
+md5 = "0.8"
 tar = "0.4"
-zstd = "0.13"
+zstd = { version = "0.13", features = ["no_asm"] }
 rand = "0.8"
 rand_distr = "0.4"
 # S56 score import: ustx (YAML) / ust (INI, Shift-JIS legacy) / midi (binary SMF) → 人声轨

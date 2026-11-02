@@ -1,0 +1,16 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": [],
+    "resources": {
+      "../data/dictionaries/zh_syllables.tsv": "data/dictionaries/zh_syllables.tsv",
+      "../data/dictionaries/zh_chars.tsv": "data/dictionaries/zh_chars.tsv",
+      "../data/dictionaries/zh_phrases.tsv": "data/dictionaries/zh_phrases.tsv",
+      "../data/dictionaries/en.tsv": "data/dictionaries/en.tsv",
+      "../data/dictionaries/de.tsv": "data/dictionaries/de.tsv",
+      "../data/dictionaries/fr.tsv": "data/dictionaries/fr.tsv",
+      "../data/dictionaries/es.tsv": "data/dictionaries/es.tsv",
+      "../data/dictionaries/it.tsv": "data/dictionaries/it.tsv"
+    }
+  }
+}

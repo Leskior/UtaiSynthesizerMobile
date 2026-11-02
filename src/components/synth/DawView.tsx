@@ -1,5 +1,4 @@
 import { useRef, useCallback, useEffect } from "react";
-import { Toolbar } from "./Toolbar";
 import { TrackList } from "./TrackList";
 import { TimelineRuler } from "./TimelineRuler";
 import { Arrangement } from "./Arrangement";
@@ -9,10 +8,11 @@ import { useProjectStore, useTimeAxis } from "../../store/project";
 import { PIXELS_PER_TICK, TRACK_ADD_FOOTER } from "../../lib/constants";
 import { computeTotalTracksHeight, computeTotalTicks } from "../../lib/trackLayout";
 import "./DawView.css";
-
-const HEADER_WIDTH = 200;
+import { useWorkspaceLayout } from "../../lib/useWorkspaceLayout";
+import { WorkspaceWelcome } from "./WorkspaceWelcome";
 
 export function DawView() {
+  const { trackWidth } = useWorkspaceLayout();
   // scrollX/scrollY are intentionally NOT subscribed here — horizontal/vertical scroll must not
   // re-render the whole DAW subtree. The canvases (Arrangement/TimelineRuler) self-subscribe and
   // repaint imperatively; HScrollbar/TrackList self-subscribe their own scroll value. vZoom is
@@ -87,17 +87,17 @@ export function DawView() {
       className="daw-view"
       onPointerDownCapture={() => useAppStore.getState().setActivePane("timeline")}
     >
-      <Toolbar />
-      <div className="daw-grid">
-        <div className="daw-corner" style={{ width: HEADER_WIDTH }} />
+      {tracks.length === 0 && <WorkspaceWelcome />}
+      <div className={`daw-grid${tracks.length === 0 ? " is-empty" : ""}`}>
+        <div className="daw-corner" style={{ width: trackWidth }} />
         <TimelineRuler />
         <div className="daw-tracklist-wrap" onWheel={handleTrackListWheel}>
-          <TrackList width={HEADER_WIDTH} />
+          <TrackList width={trackWidth} />
         </div>
         <div className="daw-canvas-container" ref={canvasContainerRef}>
           <Arrangement />
         </div>
-        <div className="daw-scrollbar-corner" style={{ width: HEADER_WIDTH }} />
+        <div className="daw-scrollbar-corner" style={{ width: trackWidth }} />
         <HScrollbar
           totalWidth={totalWidth}
           viewWidth={canvasWidth}

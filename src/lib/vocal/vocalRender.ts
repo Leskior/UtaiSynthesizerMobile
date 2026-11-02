@@ -5,7 +5,7 @@
 //   2. invoke the Rust `render_vocal_segment` (ScoreToCV → SVC net_g, +transpose Rust-side);
 //   3. deposit the baked wav as a processedOutputs OVERLAY — non-undoable (sig-invisible) and it rides
 //      the SAME lane machinery as an audio track's sub-lanes, so it plays back / persists / mutes for free.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../invoke";
 import { RVC_DEFAULTS, SOVITS_DEFAULTS, type RvcOptions, type SovitsOptions } from "../workflow/voiceDefaults";
 import { evalF0CentsFrames, evalCurveAt } from "../f0eval";
 import { isBreathLyric, isRestLyric, isSilentLyric, vocalTokens, ZERO_TRANSITION, DEFAULT_CONSONANT_EMPHASIS_DB, DEFAULT_CONSONANT_VALLEY, type VocalTokens } from "../vocalNotes";

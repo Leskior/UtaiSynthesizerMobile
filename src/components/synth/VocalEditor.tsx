@@ -5,7 +5,7 @@
 // pane so Ctrl+Z/Delete route correctly). Tools: Arrow / Pen / Delete functional this phase; Pitch shows
 // the baseline f0 line (full pitch editing = Phase 5). One-position-one-note truncation runs at commit.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactElement } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../../lib/invoke";
 import { useProjectStore } from "../../store/project";
 import { useAppStore } from "../../store/app";
 import { useAudioStore } from "../../store/audio";
@@ -36,8 +36,12 @@ import { langById, aliasDefaultLyric, DEFAULT_LANG_ID } from "../../lib/vocal/la
 import { VocalSidebar } from "./VocalSidebar";
 import { HScrollbarView } from "./HScrollbar";
 import "./VocalEditor.css";
+import { useWorkspaceLayout } from "../../lib/useWorkspaceLayout";
+import { useTouchCanvas, canvasMouse } from "../../lib/useTouchCanvas";
+import { Icon } from "../common/Icon";
+import { ActionSheet } from "../common/ActionSheet";
 
-type Tool = "arrow" | "pen" | "pitch" | "delete";
+type Tool = "hand" | "arrow" | "pen" | "pitch" | "delete";
 
 /** Grid / snap divisions per beat (§9.4 — all land on the constant 12/beat six-based grid; triplets 3/6). */
 const GRID_DIVS = [
@@ -163,7 +167,10 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
     return null;
   }, [tracks, segmentId]);
 
-  const [tool, setTool] = useState<Tool>("arrow");
+  const layout = useWorkspaceLayout();
+  const [tool, setTool] = useState<Tool>(() => layout.singlePane ? "hand" : "arrow");
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [gridOptionsOpen, setGridOptionsOpen] = useState(false);
   const [gridDiv, setGridDiv] = useState(2); // 1/8 default
   const [laneOpen, setLaneOpen] = useState(false); // ② bottom automation lane — collapsed by default (§user)
   const [laneParam, setLaneParam] = useState<LaneView>("loudness");
@@ -1964,9 +1971,32 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
     requestRedraw();
   }, [requestRedraw]);
 
+  useTouchCanvas(canvasRef, {
+    mode: "browse", allPointers: true,
+    shouldHandle: (x, y) => {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      return !!rect && x - rect.left >= KEY_COL_W && y - rect.top >= RULER_H;
+    },
+    pan: (dx, dy) => {
+      const v = viewRef.current;
+      v.scrollY = Math.max(0, Math.min(Math.max(0, rowsContentHeight(v.rowH) - visNoteH()), v.scrollY + dy));
+      scrollTo(v.scrollX + dx);
+    },
+    zoom: (factor, clientX) => {
+      const v = viewRef.current;
+      const x = clientX - (canvasRef.current?.getBoundingClientRect().left ?? 0) - KEY_COL_W;
+      const tick = (x + v.scrollX) / v.ppt;
+      v.ppt = Math.max(0.02, Math.min(4, v.ppt * factor));
+      scrollTo(tick * v.ppt - x);
+    },
+    doubleTap: (x, y) => canvasMouse(canvasRef.current, "dblclick", x, y),
+    hold: (x, y) => canvasMouse(canvasRef.current, "contextmenu", x, y),
+  }, tool === "hand");
+
   if (!part) return null;
 
   const TOOLS: { id: Tool; label: string; icon: ReactElement }[] = [
+    { id: "hand", label: t("mobile.hand"), icon: <path d="M7 12V6a2 2 0 0 1 4 0v5-7a2 2 0 0 1 4 0v7-5a2 2 0 0 1 4 0v8c0 5-3 7-7 7-2 0-3-1-5-3l-3-4a2 2 0 0 1 3-2l2 2" fill="none" stroke="currentColor" strokeWidth="1.6" /> },
     { id: "arrow", label: t("vocalEditor.toolArrow"), icon: <path d="M5 3l14 8-6 1.5L10 19 8 12 5 3z" /> },
     { id: "pen", label: t("vocalEditor.toolPen"), icon: <path d="M4 20l3-1 10-10-2-2L5 17l-1 3zM15 5l2 2 2-2-2-2-2 2z" /> },
     { id: "pitch", label: t("vocalEditor.toolPitch"), icon: <path d="M3 17c4 0 4-10 8-10s4 10 9 4" fill="none" stroke="currentColor" strokeWidth="2" /> },
@@ -2006,6 +2036,9 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
           >{t("vocalEditor.lane.phoneme")}</button>
         </div>
         <div className="vocal-editor-header-spacer" />
+        <button className="vocal-inspector-toggle" aria-expanded={inspectorOpen} onClick={() => setInspectorOpen(!inspectorOpen)}><Icon name="settings" size={16} />{t("mobile.voiceParams")}</button>
+        <button className="vocal-icon-btn mobile-vocal-grid" aria-label={t("mobile.gridSettings")} onClick={() => setGridOptionsOpen(true)}><Icon name="editor" size={16} /></button>
+        <button className="mobile-vocal-render" disabled={vocalRenderActive} aria-label={t("vocalEditor.render.render")} onClick={() => void render()}><Icon name="audio" size={17} /></button>
         {/* S87 grid-snap ON/OFF. The 1/12 lines are drawn either way — with snapping off they are a
             REFERENCE, not a magnet, so an imported UTAU CVVC score (whose note starts are the author's
             hand-made preutterance offsets — 82.6% off-grid in Main.ust) stays editable without being
@@ -2030,7 +2063,7 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
         <button className="vocal-icon-btn" title={playing ? t("vocalEditor.stop") : t("vocalEditor.preview")} onClick={() => (playing ? stopPreviewPlay() : startPreviewPlay())}>
           <svg viewBox="0 0 24 24" width="13" height="13"><path fill="currentColor" d={playing ? "M6 5h4v14H6zM14 5h4v14h-4z" : "M7 5l12 7-12 7z"} /></svg>
         </button>
-        <button className="vocal-icon-btn" title={maximized ? t("vocalEditor.restore") : t("vocalEditor.maximize")} onClick={() => setMaximized((m) => !m)}>
+        <button className="vocal-icon-btn vocal-maximize" title={maximized ? t("vocalEditor.restore") : t("vocalEditor.maximize")} onClick={() => setMaximized((m) => !m)}>
           <svg viewBox="0 0 24 24" width="15" height="15"><path fill="currentColor" d={maximized ? "M8 8h8v8H8V8zM4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4z" : "M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM6 14v4h4v2H4v-6h2zm12 0h2v6h-6v-2h4v-4z"} /></svg>
         </button>
         <button className="vocal-icon-btn" title={t("vocalEditor.close")} onClick={onClose}>
@@ -2044,6 +2077,8 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
               key={tt.id}
               className={`snap-toggle vocal-tool${tool === tt.id ? " active" : ""}${tt.id === "delete" ? " vocal-tool-delete" : ""}`}
               title={tt.label}
+              aria-label={tt.label}
+              aria-pressed={tool === tt.id}
               onClick={() => setTool(tt.id)}
             >
               <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">{tt.icon}</svg>
@@ -2096,6 +2131,9 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
             onScroll={scrollTo}
           />
         </div>
+        {inspectorOpen && layout.singlePane && <div className="vocal-inspector-shade" onClick={() => setInspectorOpen(false)} />}
+        <div className={`vocal-inspector${inspectorOpen ? " is-open" : ""}`}>
+        {layout.singlePane && <button className="vocal-inspector-close" onClick={() => setInspectorOpen(false)}><Icon name="back" size={18} />{t("mobile.pianoRoll")}</button>}
         <VocalSidebar
           trackId={part.trackId}
           segmentId={segmentId}
@@ -2107,7 +2145,9 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
           onRender={render}
           rendering={vocalRenderActive}
         />
+        </div>
       </div>
+      {gridOptionsOpen && <ActionSheet title={t("mobile.gridSettings")} onClose={() => setGridOptionsOpen(false)}><h3 className="settings-section-title">{t("vocalEditor.grid")}</h3><div className="sheet-grid-options">{GRID_DIVS.map(g => <button key={g.div} className={gridDiv === g.div ? "active" : ""} onClick={() => setGridDiv(g.div)}>{g.key}</button>)}</div><div className="sheet-menu-items"><button onClick={toggleSnapNotes}>{t("vocalEditor.snapNotesTip")}<span>{snapNotes ? "✓" : "—"}</span></button></div><p className="settings-note">{t("mobile.handHint")}</p></ActionSheet>}
     </div>
   );
 }

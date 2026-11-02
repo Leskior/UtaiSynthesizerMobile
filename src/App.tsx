@@ -1,43 +1,33 @@
 import { useEffect } from "react";
 import { useAppStore } from "./store/app";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./lib/invoke";
 import i18n from "./i18n";
 import { installHistory, routeUndo, routeRedo } from "./store/history";
 import { newProjectFile, openProjectFile, saveProjectFile, saveProjectFileAs, restoreAutosave } from "./lib/project/projectFile";
 import { installAutosave, clearAutosave, readAutosave, setRecoveryPending } from "./lib/project/autosave";
-import { runExitFlow } from "./lib/exitFlow";
 import { installOovWatch } from "./lib/vocal/oovWatch";
 import { ensureDictionarySig } from "./lib/vocal/vocalRender";
 import { Titlebar } from "./components/common/Titlebar";
 import { DawWorkflowSplit } from "./components/synth/DawWorkflowSplit";
-import { TrainingPage } from "./components/training/TrainingPage";
 import { MsstModelManager } from "./components/models/MsstModelManager";
 import { LogViewer } from "./components/common/LogViewer";
 import { Settings } from "./components/common/Settings";
-import { setupTrainingListeners, useTrainingStore } from "./store/training";
 import { ToastContainer } from "./components/common/Toast";
 import { HistoryBanner } from "./components/common/HistoryBanner";
 import { ConfirmDialog } from "./components/common/ConfirmDialog";
-import { UpdateDialog } from "./components/common/UpdateDialog";
 import { MissingModelsDialog } from "./components/common/MissingModelsDialog";
 import { RenderLinkWatcher } from "./components/workflow/RenderLinkWatcher";
 import { AutoTuneWatcher } from "./components/synth/AutoTuneWatcher";
-import { autoUpdateCheckEnabled, checkForUpdate } from "./lib/update";
 import { runStartupComponentCheck, runBundledIntegrityCheck, startupComponentCheckEnabled } from "./lib/startupCheck";
 import { backendErrorMessage } from "./lib/backendError";
-import { listen } from "@tauri-apps/api/event";
 import "./App.css";
+import { useWorkspaceLayout } from "./lib/useWorkspaceLayout";
+import { WorkspaceNavigation } from "./components/synth/WorkspaceNavigation";
+import "./styles/adaptive.css";
 
 export function App() {
-  const { trainingPageOpen, modelManagerOpen, toggleModelManager, logViewerOpen, toggleLogViewer, settingsOpen, toggleSettings } = useAppStore();
-
-  // Training is event-driven (no polling): install the global listeners once and
-  // resync — an app reload during a run reattaches to the still-running Rust side.
-  useEffect(() => {
-    void setupTrainingListeners();
-    void useTrainingStore.getState().refresh();
-  }, []);
+  const layout = useWorkspaceLayout();
+  const { modelManagerOpen, toggleModelManager, logViewerOpen, toggleLogViewer, settingsOpen, toggleSettings } = useAppStore();
 
   // Install the undo/redo auto-capture subscription (cleanup unsubscribes — HMR-safe).
   useEffect(() => installHistory(), []);
@@ -48,114 +38,6 @@ export function App() {
   // ② S58 OOV validation watcher (debounced Rust validate_lyrics → red notes / segment badge / track
   // warning) — cleanup unsubscribes (HMR-safe).
   useEffect(() => installOovWatch(), []);
-
-  // Window close (X) → ask minimize-to-tray / quit / cancel. We ALWAYS preventDefault and decide
-  // ourselves; Rust no longer guards close/exit, the frontend owns the whole flow. "Quit" runs the shared
-  // exit flow (in-progress + unsaved prompts → quit_app); "minimize" HIDES the window into the tray.
-  useEffect(() => {
-    const win = getCurrentWindow();
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-    void win
-      .onCloseRequested(async (event) => {
-        event.preventDefault();
-        // Don't stack on top of an already-open dialog (the startup "Recover?" prompt, or an in-flight
-        // close/exit) — settling it via a new showConfirm would clobber that decision. Let it resolve first.
-        if (useAppStore.getState().confirm) return;
-        // S64: same update-busy discipline as runExitFlow (a confirm opened here would paint UNDER
-        // the update overlay and be mouse-unreachable — the X would look dead).
-        if (useAppStore.getState().updateBusy) {
-          useAppStore.getState().showToast(i18n.t("update.quitBlocked"), "info");
-          return;
-        }
-        if (useAppStore.getState().updateDialog) useAppStore.getState().closeUpdateDialog();
-        const choice = await useAppStore.getState().showConfirm({
-          title: i18n.t("close.title"),
-          body: i18n.t("close.body"),
-          buttons: [
-            { id: "cancel", label: i18n.t("common.cancel") },
-            { id: "quit", label: i18n.t("close.quit"), kind: "danger" },
-            { id: "minimize", label: i18n.t("close.minimize"), kind: "primary" },
-          ],
-        });
-        if (choice === "minimize") void win.hide();
-        else if (choice === "quit") await runExitFlow();
-        // cancel / dismiss → stay
-      })
-      .then((u) => {
-        if (disposed) u();
-        else unlisten = u;
-        // Reveal the window only AFTER the close listener exists — the window starts hidden
-        // (tauri.conf visible:false) so a click on the native X can never slip through before the
-        // frontend owns the close flow (which would let Tauri silently destroy + quit).
-        void getCurrentWindow().show();
-      });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
-
-  // Tray "Quit" → Rust shows the window first (so the dialogs are visible), then emits this; run the
-  // same shared exit flow. (Tray "Show" + tray icon click are handled entirely Rust-side.)
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-    void listen("tray-quit", () => void runExitFlow()).then((u) => {
-      if (disposed) u();
-      else unlisten = u;
-    });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
-
-  // S74b: a saved explicit inference device that this machine can no longer honour was demoted to
-  // Auto during startup (GPU swapped, machine changed, or our supported window narrowed in an
-  // update). Non-blocking — the user's stored intent was invalidated by the environment, not
-  // refused. Asked once here rather than pushed from Rust: the backend decides it during setup,
-  // before any frontend listener exists, so an event would be lost.
-  useEffect(() => {
-    let cancelled = false;
-    invoke<{ preference_demoted?: boolean }>("get_hardware_info")
-      .then((h) => {
-        if (!cancelled && h.preference_demoted) {
-          useAppStore.getState().showToast(i18n.t("common.devicePreferenceDemoted"), "info");
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // S74: the inference engine transparently fell back CUDA → DirectML after a CUDA run failure
-  // (an in-window card that still can't run CUDA, or a leaked/old install) — inform the user
-  // (non-blocking; the failure itself is WARN-logged backend-side for debugging).
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-    void listen("auto-cuda-fallback", () => {
-      useAppStore.getState().showToast(i18n.t("common.autoCudaFallback"), "info");
-    }).then((u) => {
-      if (disposed) u();
-      else unlisten = u;
-    });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
-
-  // Keep the tray menu labels in the UI language (the tray is built with English fallback labels).
-  useEffect(() => {
-    const update = () =>
-      void invoke("set_tray_labels", { show: i18n.t("tray.show"), quit: i18n.t("tray.quit") }).catch(() => {});
-    update();
-    i18n.on("languageChanged", update);
-    return () => i18n.off("languageChanged", update);
-  }, []);
 
   // On startup, offer to recover an autosave left by an unclean exit (crash / kill / closing the process).
   useEffect(() => {
@@ -211,70 +93,19 @@ export function App() {
     void ensureDictionarySig();
   }, []);
 
-  // S64: startup update check (GitHub Releases; Settings-toggleable, default ON). Failure is a MODAL
-  // by design — a toast is too easy to miss, and anyone annoyed can turn the auto-check off (user
-  // decision). Collision guard: showConfirm auto-settles an already-open dialog as DISMISSED, and
-  // dismissing the startup "Recover?" prompt DELETES the autosave slot — so wait until no confirm
-  // dialog is open before surfacing anything, and fall back to a toast if one raced in anyway.
-  useEffect(() => {
-    if (!autoUpdateCheckEnabled()) return;
-    let disposed = false;
-    void (async () => {
-      await new Promise((r) => setTimeout(r, 3000));
-      for (let i = 0; i < 60 && !disposed && useAppStore.getState().confirm; i++) {
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-      if (disposed || useAppStore.getState().confirm) return;
-      try {
-        const info = await checkForUpdate();
-        if (disposed || !info) return;
-        // Same collision guard as the failure path (audit S64): a confirm may have opened DURING
-        // the network check (e.g. the recovery prompt) — wait it out, and if one still holds,
-        // downgrade to a toast rather than stacking a second modal.
-        for (let i = 0; i < 60 && !disposed && useAppStore.getState().confirm; i++) {
-          await new Promise((r) => setTimeout(r, 1000));
-        }
-        if (disposed) return;
-        if (useAppStore.getState().confirm) {
-          useAppStore.getState().showToast(`${i18n.t("update.title")} · v${info.version}`, "info");
-          return;
-        }
-        useAppStore.getState().openUpdateDialog(info);
-      } catch (e) {
-        if (disposed) return;
-        const detail = backendErrorMessage(e) ?? String(e);
-        if (useAppStore.getState().confirm) {
-          useAppStore.getState().showToast(`${i18n.t("update.checkFailedTitle")} — ${detail}`, "error");
-          return;
-        }
-        void useAppStore.getState().showConfirm({
-          title: i18n.t("update.checkFailedTitle"),
-          body: `${detail}\n\n${i18n.t("update.checkFailedHint")}`,
-          buttons: [{ id: "ok", label: i18n.t("common.ok"), kind: "primary" }],
-        });
-      }
-    })();
-    return () => {
-      disposed = true;
-    };
-  }, []);
-
-  // S66: startup missing-component check (converter runtime + core inference models →
-  // one-click download). Runs AFTER the update-check window with the same collision
-  // discipline: never stack on an open confirm OR the update dialog; the check itself
-  // is silent when everything is installed (the common case).
+  // Check bundled resources and offer missing inference assets after recovery dialogs settle.
   useEffect(() => {
     let disposed = false;
     void (async () => {
       await new Promise((r) => setTimeout(r, 6000));
       for (
         let i = 0;
-        i < 120 && !disposed && (useAppStore.getState().confirm || useAppStore.getState().updateDialog);
+        i < 120 && !disposed && (useAppStore.getState().confirm);
         i++
       ) {
         await new Promise((r) => setTimeout(r, 1000));
       }
-      if (disposed || useAppStore.getState().confirm || useAppStore.getState().updateDialog) return;
+      if (disposed || useAppStore.getState().confirm) return;
       // S68c: install-integrity first, and OUTSIDE the component-check master switch — that
       // switch is a permanent opt-out of the download nagging (compNever); integrity has its
       // own per-version mute and must re-arm after every update even for opted-out users.
@@ -333,14 +164,10 @@ export function App() {
         const k = e.key.toLowerCase();
         if (k === "z" && !e.shiftKey) {
           if (editable) return; // let the focused input do its own text-undo
-          // the full-screen training page covers the DAW — undo would silently
-          // mutate the invisible timeline (Ctrl+S/O/N stay: explicit app actions)
-          if (useAppStore.getState().trainingPageOpen) return;
           e.preventDefault();
           routeUndo();
         } else if (k === "y" || (k === "z" && e.shiftKey)) {
           if (editable) return;
-          if (useAppStore.getState().trainingPageOpen) return;
           e.preventDefault();
           routeRedo();
         } else if (k === "s") {
@@ -371,19 +198,18 @@ export function App() {
   }, []);
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-layout={layout.size} data-orientation={layout.portrait ? "portrait" : "landscape"} data-navigation={layout.navigation}>
       <Titlebar />
       <div className="app-content">
         <DawWorkflowSplit />
-        {trainingPageOpen && <TrainingPage />}
         {logViewerOpen && <LogViewer onClose={toggleLogViewer} />}
         {settingsOpen && <Settings onClose={toggleSettings} />}
         {modelManagerOpen && <MsstModelManager onClose={toggleModelManager} />}
       </div>
+      <WorkspaceNavigation />
       <ToastContainer />
       <HistoryBanner />
       <ConfirmDialog />
-      <UpdateDialog />
       <MissingModelsDialog />
       <RenderLinkWatcher />
       <AutoTuneWatcher />

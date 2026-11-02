@@ -14,6 +14,19 @@ pub fn manual_python_slot(app_dir: &Path) -> PathBuf {
 /// `0x08000000` repeated at every spawn site.
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Apply `CREATE_NO_WINDOW` to a spawned console tool on Windows; a no-op elsewhere. Exists so
+/// the ffmpeg spawn chains stay a single expression on every target (a bare `#[cfg(windows)]`
+/// cannot sit in the middle of a builder chain).
+pub fn hide_console(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _ = &cmd;
+    cmd
+}
+
 /// Build a `std::process::Command` for a bundled Python tool with the shared spawn hygiene applied.
 /// Single source of truth for EVERY python spawn (converter, index extractor, training):
 ///   - `PYTHONIOENCODING=utf-8` + `PYTHONUTF8=1`: a PIPED stdout/stderr on Windows defaults to the
@@ -378,6 +391,193 @@ pub fn remove_dir_all_robust(dir: &Path) -> std::io::Result<()> {
             std::fs::remove_dir_all(dir)
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// [utai-android-saf] Destination abstraction: "write where the user pointed".
+//
+// Why this exists. Android's document picker (`ACTION_CREATE_DOCUMENT`) hands back a
+// `content://` URI, never a filesystem path, and every `std::fs` call on such a string
+// fails — which is what silently produced 0-byte files in `/data/media/0/Download` before
+// this layer existed. `tauri-plugin-fs` already knows how to turn that URI into a real
+// file descriptor (it calls `ContentResolver.openAssetFileDescriptor` through its own
+// Android plugin and wraps the detached fd in `std::fs::File`), so we borrow that instead
+// of writing a second JNI bridge. On desktop the very same call resolves to
+// `std::fs::OpenOptions`, so a single code path serves both platforms and desktop
+// behaviour is byte-for-byte unchanged.
+//
+// The two primitives below are deliberately the ONLY place that knows about URIs; every
+// writer keeps producing a plain file and then hands it over, which is why ffmpeg and
+// hound (both of which demand a real path) keep working untouched.
+// ---------------------------------------------------------------------------
+
+/// True when `dest` is an Android Storage Access Framework URI rather than a path.
+/// `content://...` parses to `FilePath::Url`, everything else to `FilePath::Path`; the parse
+/// itself is infallible (`FromStr::Err = Infallible`), so no panic path is reachable.
+fn file_path(dest: &str) -> tauri_plugin_fs::FilePath {
+    use std::str::FromStr;
+    match tauri_plugin_fs::FilePath::from_str(dest) {
+        Ok(p) => p,
+        Err(never) => match never {},
+    }
+}
+
+pub fn is_content_uri(dest: &str) -> bool {
+    dest.starts_with("content://")
+}
+
+/// Open `dest` for writing (truncating). Works for both a real path and a `content://`
+/// URI; the returned handle is a plain `std::fs::File` either way.
+pub fn open_dest_for_write<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    dest: &str,
+) -> std::io::Result<std::fs::File> {
+    use tauri_plugin_fs::FsExt;
+    let mut opts = tauri_plugin_fs::OpenOptions::new();
+    opts.write(true).truncate(true).create(true);
+    app.fs().open(file_path(dest), opts)
+}
+
+/// Open `dest` for reading. Same dual behaviour as [`open_dest_for_write`].
+pub fn open_dest_for_read<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    dest: &str,
+) -> std::io::Result<std::fs::File> {
+    use tauri_plugin_fs::FsExt;
+    let mut opts = tauri_plugin_fs::OpenOptions::new();
+    opts.read(true);
+    app.fs().open(file_path(dest), opts)
+}
+
+/// Copy an already-written file into `dest`, returning the number of bytes written.
+///
+/// Used by every producer that cannot itself write to a URI (ffmpeg, hound's
+/// `WavWriter::create`, `zip::ZipWriter`, ...): they build a real file first, then this
+/// moves the bytes across. Note the deliberate absence of a rename — SAF has no such
+/// operation, so the URI is written sequentially in one pass.
+pub fn copy_file_to_dest<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    src: &Path,
+    dest: &str,
+) -> std::result::Result<u64, String> {
+    use std::io::{Read, Write};
+    if !is_content_uri(dest) {
+        // Desktop / plain path: keep the cheap rename when we can, fall back to a copy.
+        match std::fs::rename(src, Path::new(dest)) {
+            Ok(()) => {
+                return std::fs::metadata(dest)
+                    .map(|m| m.len())
+                    .map_err(|e| format!("EXPORT_WRITE_FAIL: {e}"))
+            }
+            Err(_) => {}
+        }
+    }
+    let mut buf = vec![0u8; 1 << 20];
+    // [utai-android-saf-retry] A `content://` destination is only trusted once the descriptor's own
+    // fstat agrees with the byte count we pushed. A document the picker created moments ago can
+    // accept writes that never land (MediaProvider had the row, the file was not on disk yet),
+    // which is precisely how the reported 0-byte `export.wav` happened while a second export
+    // minutes later wrote 352,844 bytes into `export.wav (1)`.
+    let attempts: u32 = if is_content_uri(dest) { 4 } else { 1 };
+    let mut written: u64 = 0;
+    let mut last_fstat: Option<u64> = None;
+    for attempt in 0..attempts {
+        if attempt > 0 {
+            // Give MediaProvider a beat to finish materialising the document.
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        let mut input = std::fs::File::open(src).map_err(|e| format!("EXPORT_WRITE_FAIL: {e}"))?;
+        let mut out = open_dest_for_write(app, dest).map_err(|e| format!("EXPORT_WRITE_FAIL: {e}"))?;
+        written = 0;
+        loop {
+            let n = input
+                .read(&mut buf)
+                .map_err(|e| format!("EXPORT_WRITE_FAIL: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n])
+                .map_err(|e| format!("EXPORT_WRITE_FAIL: {e}"))?;
+            written += n as u64;
+        }
+        out.flush().map_err(|e| format!("EXPORT_WRITE_FAIL: {e}"))?;
+        // `File::metadata()` is an fstat on the SAF descriptor, not a path lookup, so it works on a
+        // `content://` destination too. If the provider accepted the writes but never landed them,
+        // the numbers diverge — and that is the signal to retry.
+        last_fstat = out.metadata().map(|m| m.len()).ok();
+        let landed = matches!(last_fstat, Some(len) if len >= written) && written > 0;
+        eprintln!(
+            "[export] copy attempt={}/{} dest={} written={} fstat={:?} landed={}",
+            attempt + 1,
+            attempts,
+            if is_content_uri(dest) { "<content-uri>" } else { dest },
+            written,
+            last_fstat,
+            landed
+        );
+        if landed {
+            return Ok(written);
+        }
+    }
+    Err(format!(
+        "EXPORT_WRITE_FAIL: the destination accepted no bytes (wrote {written}, provider reported {last_fstat:?})"
+    ))
+}
+
+/// Write `bytes` straight into `dest` (no temporary file). Used for small payloads.
+pub fn write_bytes_to_dest<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    dest: &str,
+    bytes: &[u8],
+) -> std::result::Result<u64, String> {
+    use std::io::Write;
+    if !is_content_uri(dest) {
+        std::fs::write(dest, bytes).map_err(|e| format!("EXPORT_WRITE_FAIL: {e}"))?;
+        return Ok(bytes.len() as u64);
+    }
+    let mut out = open_dest_for_write(app, dest).map_err(|e| format!("EXPORT_WRITE_FAIL: {e}"))?;
+    out.write_all(bytes)
+        .map_err(|e| format!("EXPORT_WRITE_FAIL: {e}"))?;
+    out.flush().map_err(|e| format!("EXPORT_WRITE_FAIL: {e}"))?;
+    Ok(bytes.len() as u64)
+}
+
+/// Return a real filesystem path holding the contents of `dest`, materialising it first
+/// when `dest` is a `content://` URI (readers such as `zip::ZipArchive::new` need a
+/// seekable real file). The caller owns the returned temporary file.
+pub fn materialize_for_read<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    dest: &str,
+    cache_dir: &Path,
+) -> std::result::Result<PathBuf, String> {
+    use std::io::{Read, Write};
+    if !is_content_uri(dest) {
+        return Ok(PathBuf::from(dest));
+    }
+    let _ = std::fs::create_dir_all(cache_dir);
+    let stamp = format!(
+        "{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    );
+    let tmp = cache_dir.join(format!("saf_read_{stamp}.bin"));
+    let mut input = open_dest_for_read(app, dest).map_err(|e| format!("EXPORT_READ_FAIL: {e}"))?;
+    let mut out = std::fs::File::create(&tmp).map_err(|e| format!("EXPORT_READ_FAIL: {e}"))?;
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = input
+            .read(&mut buf)
+            .map_err(|e| format!("EXPORT_READ_FAIL: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n])
+            .map_err(|e| format!("EXPORT_READ_FAIL: {e}"))?;
+    }
+    Ok(tmp)
 }
 
 #[cfg(test)]

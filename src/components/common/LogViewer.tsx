@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../../lib/invoke";
 import { useTranslation } from "react-i18next";
 import { useLogStore, type LogEntry } from "../../store/logs";
 import { useFloatingPanel } from "../../lib/useFloatingPanel";
 import { loadSetting, saveSetting } from "../../lib/settings";
 import { PanelResizeHandles } from "./PanelResizeHandles";
+import { saveTarget } from "../../lib/fileDialog";
+import { useAppStore } from "../../store/app";
+import { backendErrorMessage } from "../../lib/backendError";
 import "./LogViewer.css";
 
 /** S67 readability: the log body font is user-adjustable (A- / A+), persisted. */
@@ -20,6 +23,7 @@ const LEVEL_KEY: Record<string, string> = {
 export function LogViewer({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const { entries, logDir, startPolling, stopPolling } = useLogStore();
+  const [exporting, setExporting] = useState(false);
   const [filter, setFilter] = useState<string>("ALL");
   const [search, setSearch] = useState("");
   const [autoScroll, setAutoScroll] = useState(true);
@@ -60,7 +64,21 @@ export function LogViewer({ onClose }: { onClose: () => void }) {
     const text = filtered
       .map((e) => `[${e.timestamp}] ${e.level} ${e.module}: ${e.message}`)
       .join("\n");
-    navigator.clipboard.writeText(text);
+    void navigator.clipboard.writeText(text).then(() => {
+      useAppStore.getState().showBanner(t("log.copied"), "info");
+    }).catch(e => useAppStore.getState().showToast(String(e), "error"));
+  };
+
+  const exportLogs = async () => {
+    setExporting(true);
+    try {
+      const dest = await saveTarget({ defaultName: `utai-logs-${new Date().toISOString().replace(/[:.]/g, "-")}.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }] });
+      if (dest) {
+        await invoke("export_logs", { dest });
+        useAppStore.getState().showBanner(t("log.exported"), "save");
+      }
+    } catch (e) { useAppStore.getState().showToast(backendErrorMessage(e) ?? String(e), "error"); }
+    finally { setExporting(false); }
   };
 
   const handleScroll = () => {
@@ -117,15 +135,14 @@ export function LogViewer({ onClose }: { onClose: () => void }) {
 
       <div className="log-footer">
         <span className="log-count mono">{filtered.length} / {entries.length}</span>
-        <span className="log-dir mono" title={logDir}>{logDir}</span>
+        <span className="log-dir" title={logDir}>{t("log.recentHint")}</span>
         <button
-          className="log-copy-btn log-icon-btn log-open-btn"
-          onClick={() => void invoke("open_log_dir").catch(() => {})}
-          title={t("log.openDir")}
+          className="log-copy-btn log-open-btn"
+          disabled={exporting}
+          onClick={() => void exportLogs()}
+          title={t("android.exportLogs")} aria-label={t("android.exportLogs")}
         >
-          <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-            <path d="M1 2.5h3.5l1 1.5H11v5.5H1z" fill="none" stroke="currentColor" />
-          </svg>
+          {t(exporting ? "log.exporting" : "android.exportLogs")}
         </button>
       </div>
       <PanelResizeHandles start={startResize} />
@@ -148,13 +165,35 @@ function ZoomIcon({ plus }: { plus: boolean }) {
 function LogLine({ entry }: { entry: LogEntry }) {
   const levelClass = `log-level-${entry.level.toLowerCase()}`;
   const time = entry.timestamp.split("T")[1]?.substring(0, 12) ?? "";
+  const display = displayLogEntry(entry);
 
   return (
     <div className={`log-line ${levelClass}`}>
-      <span className="log-time">{time}</span>
+      <span className="log-time" title={entry.timestamp}>{time}</span>
       <span className={`log-lvl ${levelClass}`}>{entry.level.charAt(0)}</span>
-      <span className="log-module">{entry.module}</span>
-      <span className="log-msg">{entry.message}</span>
+      <span className="log-module">{display.module}</span>
+      <span className="log-msg" title={entry.message}>{display.message}</span>
     </div>
   );
+}
+
+/** The panel is narrow on a phone; the ZIP/copy retain the original event and correlation fields. */
+function displayLogEntry(entry: LogEntry): { module: string; message: string } {
+  if (entry.message.startsWith("[UI] {")) {
+    try {
+      const event = JSON.parse(entry.message.slice(5));
+      if (typeof event.category === "string" && typeof event.action === "string") {
+        const details = event.details ?? {};
+        const content = details.details ?? details;
+        const args = content.args?.sample ?? content.args;
+        const extra = args !== undefined ? JSON.stringify(args)
+          : details.error ? JSON.stringify(details.error)
+          : details.label ?? (event.category === "console" || event.category === "error" ? JSON.stringify(details) : "");
+        const elapsed = details.elapsedMs !== undefined ? ` (${details.elapsedMs}ms)` : "";
+        const count = details.count > 1 ? ` ×${details.count}` : "";
+        return { module: event.category, message: `#${event.event} ${event.action} ${details.phase ?? ""}${elapsed}${count} ${extra}`.trim() };
+      }
+    } catch { /* old/unstructured frontend messages remain readable verbatim */ }
+  }
+  return entry;
 }

@@ -5,7 +5,7 @@
 // cache) regenerates transparently on the first await — playback already awaits buffer decodes, a
 // several-second first-play stretch is the same class of wait as a decode.
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../invoke";
 import { useProjectStore } from "../../store/project";
 import { useAudioStore } from "../../store/audio";
 import { getLoadEpoch } from "../project/projectFile";

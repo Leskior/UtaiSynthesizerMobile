@@ -1,5 +1,6 @@
+import { withActionLog } from "../lib/actionLog";
 import { create } from "zustand";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/invoke";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
   type MirrorSource, DEFAULT_MIRROR, applyMirror,
@@ -8,8 +9,6 @@ import {
   type MsstCatalogEntry, type MsstPrecision,
 } from "../lib/models/msst-catalog";
 import { loadSetting, saveSetting } from "../lib/settings";
-import { backendErrorMessage } from "../lib/backendError";
-import { maybeShowErrorModal } from "../lib/errorDisplay";
 
 /** Cached remote mirror list (mirrors.json on the utai-runtimes HF dataset). Public GH
  *  proxies rot in 6-18 months — the remote list lets shipped builds pick up fresh ones. */
@@ -75,7 +74,6 @@ interface MsstModelStore {
   refreshGhPresets: (force?: boolean) => Promise<void>;
   downloadEntry: (entry: MsstCatalogEntry, precision?: MsstPrecision) => Promise<void>;
   downloadUrl: (urls: string[], filename: string, precision?: MsstPrecision, architecture?: string) => Promise<void>;
-  convertPrecision: (filename: string, precision?: MsstPrecision, architecture?: string) => Promise<void>;
   deleteModel: (filename: string) => Promise<void>;
   importLocal: (path: string) => Promise<void>;
   clearError: () => void;
@@ -85,7 +83,7 @@ interface MsstModelStore {
   removeDownload: (filename: string) => void;
 }
 
-export const useMsstModelStore = create<MsstModelStore>((set, get) => ({
+export const useMsstModelStore = create<MsstModelStore>(withActionLog("msst-models", (set, get) => ({
   installed: [],
   modelsDir: "",
   downloading: {},
@@ -181,32 +179,6 @@ export const useMsstModelStore = create<MsstModelStore>((set, get) => ({
     }
   },
 
-  // 补转/convert an INSTALLED model to the given precision (undefined = full fp32 export from
-  // ckpt). fp16 with the fp32 onnx on disk is the fast post-hoc path (~1-2 min); fp32 (or fp16
-  // without the fp32 file) is a full re-export. Reuses the download record's "converting" stage
-  // so the existing DownloadBar / indicators track it.
-  convertPrecision: async (filename, precision, architecture) => {
-    set((s) => ({
-      downloading: {
-        ...s.downloading,
-        [filename]: { filename, downloaded: 0, total: 0, stage: "converting" as const },
-      },
-      error: null,
-    }));
-    try {
-      await invoke("convert_msst_model", { filename, precision, architecture });
-      await get().fetchInstalled();
-    } catch (e) {
-      // S74: converter failures are blocking → the scrollable/copyable modal funnel (the raw
-      // stderr is already logged backend-side by run_converter). CONVERT_LOW_MEMORY /
-      // MSST_CONVERT_FAILED are modal:true; fall back to the inline banner only if a dialog
-      // is already open (maybeShowErrorModal declines rather than clobber it).
-      const display = backendErrorMessage(e) ?? String(e);
-      if (!maybeShowErrorModal(e, display)) set({ error: String(e) });
-    }
-    get().removeDownload(filename);
-  },
-
   deleteModel: async (filename) => {
     try {
       await invoke("delete_msst_model", { filename });
@@ -249,7 +221,7 @@ export const useMsstModelStore = create<MsstModelStore>((set, get) => ({
       const { [filename]: _, ...rest } = s.downloading;
       return { downloading: rest };
     }),
-}));
+})));
 
 let progressUnlisten: UnlistenFn | null = null;
 

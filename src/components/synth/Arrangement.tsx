@@ -1,4 +1,6 @@
 import { useRef, useEffect, useCallback, useState } from "react";
+import { useTouchCanvas, canvasMouse } from "../../lib/useTouchCanvas";
+import { useWorkspaceStore } from "../../store/workspace";
 import { useProjectStore, useTimeAxis, sliceParamCurves, mapCurveBag } from "../../store/project";
 import { normalizeCurve } from "../../lib/vocalNotes";
 import type { TimeAxis } from "../../lib/timeAxis";
@@ -1546,14 +1548,6 @@ export function Arrangement() {
     getCurrentWebview()
       .onDragDropEvent((event) => {
         const p = event.payload;
-        // The webview drag event is GLOBAL: while the full-screen training page is
-        // open (covering the timeline), it owns the drop as dataset import. Ignore
-        // it here, but first tear down any affordance a drag started before the
-        // page opened would have left behind (ghost gap / highlight).
-        if (useAppStore.getState().trainingPageOpen) {
-          if (dragPathsRef.current.length > 0) clearDragState();
-          return;
-        }
         if (p.type === "enter") {
           const audioPaths = p.paths.filter((pp) => AUDIO_EXT_RE.test(pp));
           dragPathsRef.current = audioPaths;
@@ -1630,6 +1624,8 @@ export function Arrangement() {
 
     const dpr = devicePixelRatio;
     const { width, height } = canvas.getBoundingClientRect();
+    // Keep the editor mounted across phone navigation without blitting a hidden canvas.
+    if (width <= 0 || height <= 0) return;
     const cw = Math.round(width * dpr);
     const ch = Math.round(height * dpr);
     // Only reallocate the backing store when the size actually changes. Assigning
@@ -1893,6 +1889,24 @@ export function Arrangement() {
     observer.observe(canvas);
     return () => observer.disconnect();
   }, []);
+
+  useTouchCanvas(canvasRef, {
+    mode: useWorkspaceStore(s => s.timelineTool) === "navigate" ? "browse" : "mouse",
+    pan: (dx, dy) => {
+      const st = useAppStore.getState();
+      const maxY = Math.max(0, computeTotalTracksHeight(useProjectStore.getState().tracks, st.vZoom) + TRACK_ADD_FOOTER - st.canvasHeight);
+      st.setScroll(Math.max(0, st.scrollX + dx), Math.max(0, Math.min(maxY, st.scrollY + dy)));
+    },
+    zoom: (factor, x) => {
+      const st = useAppStore.getState();
+      const local = x - (canvasRef.current?.getBoundingClientRect().left ?? 0);
+      st.setZoom(st.zoom * factor);
+      st.setScroll(Math.max(0, (local + st.scrollX) * useAppStore.getState().zoom / st.zoom - local), st.scrollY);
+    },
+    tap: (x, y) => { canvasMouse(canvasRef.current, "mousedown", x, y); document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX: x, clientY: y })); },
+    doubleTap: (x, y) => canvasMouse(canvasRef.current, "dblclick", x, y),
+    hold: (x, y) => canvasMouse(canvasRef.current, "contextmenu", x, y),
+  });
 
   return (
     <div className="arrangement">

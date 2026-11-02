@@ -269,12 +269,8 @@ pub fn converter_python(app_dir: &Path) -> PathBuf {
 /// instead of a doomed spawn ("系统找不到指定的文件" pointing at nothing). On dev
 /// machines the venv always resolves first, so this only fires on end-user machines
 /// with no runtime pack installed — exactly where the guidance is needed.
-pub fn converter_python_checked(app_dir: &Path) -> Result<PathBuf> {
-    let py = converter_python(app_dir);
-    if py == Path::new("python") {
-        return Err(err("RUNTIME_PACK_REQUIRED"));
-    }
-    Ok(py)
+pub fn converter_python_checked(_app_dir: &Path) -> Result<PathBuf> {
+    Err(err("ANDROID_PYTHON_UNSUPPORTED"))
 }
 
 /// Training runtime variants, GPU-first — the resolution order AND the set of variants that

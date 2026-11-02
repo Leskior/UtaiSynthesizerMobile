@@ -25,6 +25,8 @@ use std::sync::Mutex;
 
 use tauri::ipc::{InvokeBody, Request};
 
+use base64::Engine as _;
+
 use crate::commands::audition::{FlightGuard, BUSY_RETRY_MSG};
 
 /// PCM stash between the two IPC hops. A plain module Mutex (the audition.rs static-state convention) —
@@ -64,6 +66,23 @@ pub fn export_audio_pcm_chunk(request: Request<'_>) -> Result<(), String> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("EXPORT_BAD_PCM: expected a raw chunk body".to_string());
     };
+    append_chunk(bytes)
+}
+
+/// Hop 1b, Android flavour. [utai-android-saf] Tauri's own `InvokeBody` docs are explicit that
+/// "on Android, InvokeBody::Raw is not supported — the enum will always contain InvokeBody::Json",
+/// because the whole IPC channel there is `window.ipc.postMessage`, which carries strings only.
+/// The documented workaround is exactly this: ship the bytes as base64. The frontend picks the
+/// command by platform, so desktop keeps the zero-copy raw hop and never pays the 33% inflation.
+#[tauri::command]
+pub fn export_audio_pcm_chunk_b64(chunk: String) -> Result<(), String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(chunk.as_bytes())
+        .map_err(|e| format!("EXPORT_BAD_PCM: base64 — {e}"))?;
+    append_chunk(&bytes)
+}
+
+fn append_chunk(bytes: &[u8]) -> Result<(), String> {
     if bytes.is_empty() {
         return Err("EXPORT_BAD_PCM: empty chunk".to_string());
     }
@@ -91,6 +110,7 @@ pub fn export_audio_discard() {
 /// a fresh render → re-stash; the frontend re-runs the whole export, which is cheap).
 #[tauri::command]
 pub async fn export_audio_encode(
+    app: tauri::AppHandle,
     out_path: String,
     format: String,
     sample_rate: u32,
@@ -100,6 +120,10 @@ pub async fn export_audio_encode(
     if sample_rate == 0 {
         return Err("EXPORT_ENCODE_FAIL: sample_rate 0".to_string());
     }
+    // [utai-android-saf] `out_path` may be a `content://` URI (the Android save dialog never
+    // returns a filesystem path), so the destination is opened through util's dual-mode layer
+    // rather than assumed to be a path.
+    let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Mutual exclusion with the storage cleanup / audition / training-start family: cleanup deletes
         // cache trees while we may still be reading nothing (the PCM is already in memory) — but holding
@@ -116,13 +140,19 @@ pub async fn export_audio_encode(
         if pcm.is_empty() || pcm.len() % 8 != 0 {
             return Err(format!("EXPORT_BAD_PCM: {} bytes assembled", pcm.len()));
         }
-        encode(&pcm, &out_path, &format, sample_rate, &bit_depth, bitrate_kbps)
+        encode(&app, &pcm, &out_path, &format, sample_rate, &bit_depth, bitrate_kbps)
     })
     .await
     .map_err(|e| format!("EXPORT_ENCODE_FAIL: join — {e}"))?
 }
 
+/// Formats this command can produce. Pure so it stays unit-testable without an AppHandle.
+fn format_supported(format: &str) -> bool {
+    matches!(format, "wav" | "flac" | "mp3" | "ogg" | "opus" | "m4a")
+}
+
 fn encode(
+    app: &tauri::AppHandle,
     pcm: &[u8],
     out_path: &str,
     format: &str,
@@ -133,17 +163,43 @@ fn encode(
     let frames = (pcm.len() / 8) as u64;
     let duration_ms = frames * 1000 / sample_rate as u64;
 
-    match format {
-        "wav" => encode_wav(pcm, out_path, sample_rate, bit_depth)?,
-        "flac" | "mp3" | "ogg" | "opus" | "m4a" => {
-            encode_ffmpeg(pcm, out_path, format, sample_rate, bit_depth, bitrate_kbps)?
-        }
-        other => return Err(format!("EXPORT_FORMAT_UNSUPPORTED: {other}")),
-    }
+    // [utai-android-saf] Both encoders below need a REAL path — ffmpeg takes one as its output
+    // argument, and hound's `WavWriter::create` opens one. A `content://` URI is neither, so the
+    // bounce is always produced in a staging file first and then copied into the destination.
+    // This also gives us a trustworthy `file_bytes`: `std::fs::metadata()` on a URI is meaningless.
+    let staging = std::env::temp_dir().join(format!(
+        "utai_export_{}_{}.{}",
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed),
+        format
+    ));
+    let staging_str = staging.to_string_lossy().into_owned();
 
-    let file_bytes = std::fs::metadata(out_path)
-        .map_err(|e| format!("EXPORT_WRITE_FAIL: {e}"))?
-        .len();
+    if !format_supported(format) {
+        return Err(format!("EXPORT_FORMAT_UNSUPPORTED: {format}"));
+    }
+    let encoded = match format {
+        "wav" => encode_wav(pcm, &staging_str, sample_rate, bit_depth),
+        _ => encode_ffmpeg(pcm, &staging_str, format, sample_rate, bit_depth, bitrate_kbps),
+    };
+
+    // [utai-android-saf] Announce the whole hop: a silent 0-byte bounce previously looked like a
+    // successful export in the UI while the device log showed nothing at all.
+    let staging_len = std::fs::metadata(&staging).map(|m| m.len()).ok();
+    eprintln!(
+        "[export] encode format={} pcm={} sr={} staging={} staging_bytes={:?} temp_dir={}",
+        format,
+        pcm.len(),
+        sample_rate,
+        staging_str,
+        staging_len,
+        std::env::temp_dir().display()
+    );
+    let copied = encoded.and_then(|()| crate::util::copy_file_to_dest(app, &staging, out_path));
+    let _ = std::fs::remove_file(&staging);
+    let file_bytes = copied?;
+    eprintln!("[export] done file_bytes={} duration_ms={}", file_bytes, duration_ms);
+
     Ok(ExportAudioResult { out_path: out_path.to_string(), duration_ms, file_bytes })
 }
 
@@ -248,14 +304,13 @@ fn encode_ffmpeg(
     args.extend(["-v".into(), "error".into(), "-y".into(), out_path.to_string()]);
 
     let output = {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new(&ffmpeg)
-            .args(&args)
+        let mut cmd = std::process::Command::new(&ffmpeg);
+        cmd.args(&args)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .creation_flags(crate::util::CREATE_NO_WINDOW)
-            .output()
+            .stderr(std::process::Stdio::piped());
+        crate::util::hide_console(&mut cmd);
+        cmd.output()
     };
     let _ = std::fs::remove_file(&tmp);
     let output = output.map_err(|e| format!("EXPORT_ENCODE_FAIL: spawn — {e}"))?;
@@ -321,8 +376,10 @@ mod tests {
         let out = std::env::temp_dir().join("utai_test_export_bad.wav");
         let e = encode_wav(&pcm, out.to_str().unwrap(), 44_100, "8").unwrap_err();
         assert!(e.contains("EXPORT_FORMAT_UNSUPPORTED"));
-        let e2 = encode(&pcm, out.to_str().unwrap(), "wma", 44_100, "16", 192).unwrap_err();
-        assert!(e2.contains("EXPORT_FORMAT_UNSUPPORTED"));
+        // `encode` needs an AppHandle (SAF destination), so the whitelist it enforces is
+        // asserted directly instead.
+        assert!(!format_supported("wma"));
+        assert!(format_supported("wav") && format_supported("mp3"));
     }
 
     /// Real ffmpeg encode smoke — needs ffmpeg on PATH (dev box). `cargo test -- --ignored export_audio`.

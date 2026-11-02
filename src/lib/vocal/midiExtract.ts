@@ -17,7 +17,7 @@
 //     extraction exist (those undo normally; the extraction keeps running). Audit S60.
 //   - a visible per-lane "extracting" indicator the whole time (never look frozen).
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../invoke";
 import { logToBackend } from "../log";
 import { listen } from "@tauri-apps/api/event";
 import i18n from "../../i18n";

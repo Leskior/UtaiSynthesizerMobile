@@ -1,6 +1,7 @@
+import { withActionLog } from "../lib/actionLog";
 import { create } from "zustand";
 import { useMemo } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/invoke";
 import type {
   Track,
   Segment,
@@ -286,7 +287,7 @@ interface ProjectState {
   ) => void;
 }
 
-export const useProjectStore = create<ProjectState>((set, get) => ({
+export const useProjectStore = create<ProjectState>(withActionLog("project", (set, get) => ({
   name: "",
   dirty: false,
   filePath: null,
@@ -1106,7 +1107,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         };
       }),
     })),
-}));
+})));
 
 /**
  * THE single construction site for the current project's TimeAxis (S48 Phase 0) — the one place bar

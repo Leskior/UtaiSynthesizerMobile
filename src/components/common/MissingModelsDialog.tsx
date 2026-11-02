@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../../lib/invoke";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../store/app";
 import { useMsstModelStore } from "../../store/msst-models";
@@ -24,9 +24,7 @@ export function MissingModelsDialog() {
   const close = useAppStore((s) => s.closeMissingModels);
   const { t } = useTranslation();
   const installed = useMsstModelStore((s) => s.installed);
-  const downloading = useMsstModelStore((s) => s.downloading);
   const error = useMsstModelStore((s) => s.error);
-  const convertPrecision = useMsstModelStore((s) => s.convertPrecision);
   const fetchInstalled = useMsstModelStore((s) => s.fetchInstalled);
   const mirror = useMsstModelStore((s) => s.mirror);
   const [auxStarted, setAuxStarted] = useState(false);
@@ -51,7 +49,6 @@ export function MissingModelsDialog() {
 
   if (!items) return null;
 
-  const anyConverting = Object.values(downloading).some((d) => d.stage === "converting");
 
   return (
     <div className="confirm-overlay" onMouseDown={close}>
@@ -63,24 +60,13 @@ export function MissingModelsDialog() {
             if (it.kind === "msstConvert") {
               const entry = installed.find((m) => m.filename === it.filename);
               const done = !!entry && (entry.has_onnx || entry.has_fp16);
-              const converting = it.filename ? downloading[it.filename]?.stage === "converting" : false;
               return (
                 <div key={i} className="mm-row">
                   <span className="mm-label" title={it.label}>{it.label}</span>
                   {done ? (
                     <span className="mm-status mm-done">{t("missingModels.converted")}</span>
-                  ) : converting ? (
-                    <span className="mm-status">{t("missingModels.converting")}</span>
                   ) : (
-                    <button
-                      className="mm-btn"
-                      disabled={anyConverting}
-                      onClick={() => {
-                        if (it.filename) void convertPrecision(it.filename, it.precision, it.architecture);
-                      }}
-                    >
-                      {t("missingModels.convert")}
-                    </button>
+                    <span className="mm-status">{t("android.pythonUnsupported")}</span>
                   )}
                 </div>
               );

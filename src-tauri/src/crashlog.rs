@@ -181,6 +181,9 @@ pub fn spawn_autopsy(prev: Vec<PrevSession>) {
     if prev.is_empty() {
         return;
     }
+    #[cfg(target_os = "android")]
+    tracing::warn!("Previous Android session ended without a clean shutdown (crash, force-stop or OS reclamation). Export logs to include Android 11+ process-exit reasons and available traces.");
+    #[cfg(not(target_os = "android"))]
     std::thread::spawn(move || {
         let pids = prev.iter().map(|p| p.pid.to_string()).collect::<Vec<_>>().join(", ");
         tracing::warn!(

@@ -1,5 +1,6 @@
+import { withActionLog } from "../lib/actionLog";
 import { create } from "zustand";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/invoke";
 
 export interface AudioTrackData {
   filePath: string;
@@ -35,7 +36,7 @@ interface AudioState {
   bumpSchedule: () => void;
 }
 
-export const useAudioStore = create<AudioState>((set, get) => ({
+export const useAudioStore = create<AudioState>(withActionLog("audio", (set, get) => ({
   audioFiles: {},
   loadingPaths: [],
   isPlaying: false,
@@ -83,4 +84,4 @@ export const useAudioStore = create<AudioState>((set, get) => ({
   setPreparing: (preparing) => set({ preparing }),
   setSeeking: (seeking) => set({ seeking }),
   bumpSchedule: () => set((s) => ({ scheduleVersion: s.scheduleVersion + 1 })),
-}));
+})));

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+#[cfg(desktop)]
 use tauri::menu::{Menu, MenuItem};
 use tauri::{AppHandle, Manager, State};
 
@@ -27,6 +28,7 @@ pub fn quit_app(app: AppHandle, state: State<'_, Arc<AppState>>) {
 #[tauri::command]
 pub fn restart_app(app: AppHandle, state: State<'_, Arc<AppState>>) {
     let _ = state.training.force_stop();
+    #[cfg(desktop)]
     let _ = tauri_plugin_window_state::AppHandleExt::save_window_state(&app, crate::window_state_flags());
     crate::crashlog::mark_clean_exit();
     app.restart();
@@ -117,11 +119,19 @@ fn ensure_idle(state: &AppState, code: &str) -> Result<(), String> {
 /// on language change — the tray is built with English fallback labels before the frontend is ready).
 #[tauri::command]
 pub fn set_tray_labels(app: AppHandle, show: String, quit: String) -> Result<(), String> {
-    let show_i = MenuItem::with_id(&app, "show", show, true, None::<&str>).map_err(|e| e.to_string())?;
-    let quit_i = MenuItem::with_id(&app, "quit", quit, true, None::<&str>).map_err(|e| e.to_string())?;
-    let menu = Menu::with_items(&app, &[&show_i, &quit_i]).map_err(|e| e.to_string())?;
-    if let Some(tray) = app.tray_by_id("main") {
-        tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+    #[cfg(desktop)]
+    {
+        let show_i = MenuItem::with_id(&app, "show", show, true, None::<&str>).map_err(|e| e.to_string())?;
+        let quit_i = MenuItem::with_id(&app, "quit", quit, true, None::<&str>).map_err(|e| e.to_string())?;
+        let menu = Menu::with_items(&app, &[&show_i, &quit_i]).map_err(|e| e.to_string())?;
+        if let Some(tray) = app.tray_by_id("main") {
+            tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+        }
+    }
+    // Mobile has no system tray; the command stays registered so the frontend call is a no-op.
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, show, quit);
     }
     Ok(())
 }
@@ -131,6 +141,8 @@ pub fn set_tray_labels(app: AppHandle, show: String, quit: String) -> Result<(),
 pub fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
+        // `unminimize` is desktop-only (the concept does not exist on mobile).
+        #[cfg(desktop)]
         let _ = w.unminimize();
         let _ = w.set_focus();
     }

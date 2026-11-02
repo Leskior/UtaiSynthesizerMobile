@@ -4,6 +4,17 @@ target/
 
 # Build output
 dist/
+releases/
+
+# Android release signing material must never enter source control.
+*.p12
+*.jks
+*.keystore
+*.dpapi
+*.pfx
+*.key
+/signing/
+/keystore.properties
 
 # Models (large files, downloaded separately)
 models/*.onnx
@@ -18,6 +29,8 @@ python/
 
 # Python virtualenv
 .venv/
+.venv*/
+venv/
 converter/.venv/
 
 # Python cache
@@ -37,12 +50,16 @@ converter/test_output/
 # Environment
 .env
 .env.local
+.env.*
+!.env.example
+!.env.*.example
 
 # IDE
 .vscode/
 .idea/
 *.swp
 *.swo
+.claude/settings.local.json
 
 # OS
 Thumbs.db
@@ -63,9 +80,37 @@ training/packs/build/
 # Temp
 *.tmp
 *.bak
+*.log
+logs/
+*.o
+*.obj
+
+# Local Android build/install outputs and device-test state.
+*.apk
+*.aab
+*.apks
+*.idsig
+.gradle/
+.kotlin/
+local.properties
+.cxx/
+.externalNativeBuild/
+__screenshots__/
+playwright-report/
+test-results/
+
+# Optional copies of local SDKs, caches and reference checkouts.
+/_android/
+/_rt/
+/_tools/
+/_probe_*/
+/OpenUtauMobile/
 
 # App data dir (models + caches, configurable data_dir default — S23)
-data/
+/data/*
+!/data/dictionaries/
+/data/dictionaries/*
+!/data/dictionaries/*.tsv
 
 # Crash-recovery autosave slot (runtime artifact)
 autosave.json

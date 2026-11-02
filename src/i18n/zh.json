@@ -1,4 +1,18 @@
 {
+  "mobile": {
+    "workflowHint": "拖动画布浏览 · 双指缩放 · 依次点按端口连线",
+    "timeSignature": "拍号", "beatsPerBar": "每小节拍数", "beatUnit": "拍子单位", "moveUp": "轨道上移", "moveDown": "轨道下移",
+    "workspaces": "工作区", "arrange": "编曲", "editor": "编辑", "library": "资源", "more": "更多",
+    "projectMenu": "项目与工具", "unsaved": "有未保存的修改", "studio": "音乐工作室", "trackCount": "{{count}} 条轨道",
+    "welcomeTitle": "把灵感，变成歌声。", "welcomeHint": "从一段旋律或一份音频开始。", "welcomeFootnote": "作曲 · 歌声合成 · 音频工作流",
+    "createVocal": "创作人声", "createVocalHint": "写下音符，赋予声音", "importAudioHint": "导入音频，编排与处理", "vocal": "人声",
+    "choosePart": "选择要编辑的片段", "choosePartHint": "打开人声的钢琴卷帘，或音频的处理工作流。", "pianoRoll": "钢琴卷帘",
+    "addMaterial": "添加素材", "browse": "浏览", "editMode": "编辑", "browseHint": "单指拖动浏览 · 双指缩放 · 双击打开片段",
+    "editHint": "拖动片段移动 · 拖动边缘调整长度", "trackSettings": "轨道设置", "partActions": "片段操作", "openEditor": "打开编辑器",
+    "voiceParams": "歌手与参数", "nodes": "添加节点", "volume": "音量", "pan": "声像", "rename": "轨道名称", "noTrack": "请先选择一条轨道",
+    "returnStart": "回到开头", "play": "播放", "pause": "暂停", "zoomIn": "放大时间线", "zoomOut": "缩小时间线", "redo": "重做",
+    "hand": "浏览画布", "handHint": "使用手形工具拖动浏览、双指缩放；切换画笔工具写音符。", "selectedPart": "已选片段", "song": "工程", "gridSettings": "网格与参数"
+  },
   "untitled": "未命名项目",
   "tempo": {
     "errStretchMissing": "音频源文件缺失，无法变速",
@@ -573,7 +587,12 @@
     "fontSmaller": "缩小字体",
     "fontLarger": "放大字体",
     "openDir": "打开日志文件夹",
-    "empty": "暂无日志"
+    "empty": "暂无日志",
+    "flushFailed": "最新操作日志尚未写入，请稍后重试导出。",
+    "copied": "已复制当前筛选的日志",
+    "exported": "日志 ZIP 已导出",
+    "exporting": "正在导出…",
+    "recentHint": "显示最近记录；导出包含历史日志"
   },
   "titlebar": {
     "log": "日志",
@@ -581,6 +600,7 @@
     "training": "训练"
   },
   "common": {
+    "close": "关闭",
     "cancel": "取消",
     "confirm": "确认",
     "ok": "知道了",
@@ -616,8 +636,8 @@
     "compDl": "一键下载",
     "integrityTitle": "安装文件不完整",
     "integrityBody": "检测到以下随程序安装的文件缺失或损坏（可能由更新中断 / 磁盘问题 / 杀毒软件误删导致）：",
-    "integrityOrt": "推理引擎（onnxruntime）未能从程序目录加载，正在使用系统回退——性能与兼容性无保证",
-    "integrityHint": "这类文件无法在应用内单独补齐，重新运行安装程序即可修复（覆盖安装不影响你的模型和数据）。最新安装包：设置 → 检查更新，或发布页。",
+    "integrityOrt": "推理引擎未能从 Android 应用库目录加载。",
+    "integrityHint": "安装文件缺失或损坏。请使用可信的 Android APK 覆盖安装，并在操作前保存工程和备份模型。",
     "integrityMute": "本版本不再提醒"
   },
   "missingModels": {
@@ -777,6 +797,9 @@
   "transport": {
     "preparing": "正在加载音频…"
   },
+  "exchange": {
+    "exportDirHint": "导出目录：{{path}}\n在这里写出的文件会出现在上面这个目录，可以从电脑上取走。"
+  },
   "backend": {
     "AUDIO_EMPTY_INPUT": "输入音频为空",
     "AUDIO_TOO_SHORT_HIGHPASS": "音频太短，无法进行高通滤波",
@@ -872,6 +895,8 @@
     "EXPORT_FORMAT_UNSUPPORTED": "不支持的导出格式",
     "EXPORT_NO_PCM": "导出数据丢失，请重试导出",
     "EXPORT_WRITE_FAIL": "导出文件写入失败",
+    "EXPORT_READ_FAIL": "读取所选文件失败（共享文档无法访问）",
+    "PICK_MATERIALIZE_FAIL": "无法读取你选择的文件（系统共享文档无法访问）。",
     "EXTRACT_FAILED": "解压失败",
     "EXTRACT_TASK_FAILED": "解压任务失败",
     "F0_EMPTY_INPUT": "音高检测收到空音频",
@@ -1116,6 +1141,12 @@
     "CUDA_UNSUPPORTED_GPU": "当前显卡无法运行 CUDA 版本（算力不在支持范围）——请改用 DirectML（任何显卡可用）；可在 设置 里把推理设备切换为 Auto 或 DirectML。",
     "DML_NEEDS_RESTART": "推理设备已设为 DirectML，但当前进程加载的是 CUDA 运行时——请重启应用后再试（运行时在启动时选定）。",
     "DML_DEVICE_HUNG": "显卡驱动在渲染过程中超时并被系统重置了（DirectML 设备丢失）。这不是显存不足——失败时的显存与内存读数与成功那次完全相同。请在 设置 → 推理设备 改成 CPU 后重试；NVIDIA 显卡还可以在同一页安装 CUDA 运行时。",
+    "CUDA_UNSUPPORTED_ON_ANDROID": "这个 Android 版本只带 CPU 推理后端，没有 CUDA——请在 设置 → 推理设备 里改用 CPU。",
+    "DML_UNSUPPORTED_ON_ANDROID": "这个 Android 版本只带 CPU 推理后端，没有 DirectML——请在 设置 → 推理设备 里改用 CPU。",
+    "EXCHANGE_MKDIR_FAILED": "无法创建文件交换目录，导入导出暂时不可用",
+    "EXCHANGE_NAME_EXHAUSTED": "同名文件太多，无法再生成不冲突的文件名——请先把交换目录里的旧文件移走",
+    "EXCHANGE_READ_FAILED": "无法读取文件交换目录",
+    "UNKNOWN_EXCHANGE_KIND": "未知的文件交换目录类型（内部错误）",
     "DOWNLOAD_HTML_RESPONSE": "该下载源返回了网页而不是文件（镜像代理可能已失效）——请在 设置 → 下载源 换一个 GitHub 镜像",
     "CUDA_LOCAL_NO_FILES": "未选择任何文件",
     "CUDA_LOCAL_UNRECOGNIZED": "无法识别的文件——请只选择下方列出的官方 wheel / nupkg 文件",
@@ -1213,6 +1244,36 @@
     "TRAINING_DIFF_BASE_FORMAT": "扩散底模文件读出来了，但里面没有扩散模型权重（缺少 'model' 键），训练已停下（括号里是文件路径）。多半是那个路径上放成了别的文件（比如主模型的 G_0.pth），或者下载不完整。如果这份底模是你自己放进去的社区文件，请换成真正的扩散底模 model_0.pt；否则删掉它，到 设置 → 模型资产 / 训练环境 重新下载",
     "TRAINING_NO_USABLE_SLICES": "切片之后一段可用样本都没有，训练已停止（括号里是源文件数和写出的切片数）。通常是素材几乎全是静音、录音电平太低（切片器把 -40dB 以下当静音），或者每个文件都太短。请确认导入的是有实际演唱的干声，必要时先把音量提上来，再重新导入",
     "TRAINING_SOURCE_FILES_ALL_FAILED": "导入的音频一个都没能完成切片/重采样，训练已停止（括号里是尝试过的文件数）。常见原因是文件损坏、格式解不开，或者文件正被别的程序占用。请先确认这些文件能正常播放（必要时转成 wav）再重新导入；日志里逐个文件记着失败原因",
-    "TRAINING_SOURCE_SR_TOO_LOW": "有素材的采样率低于 44.1kHz（括号里列出了具体文件）。声码器微调必须用 44.1kHz 或更高的干声——把低采样率的文件升采样，补不回本来就没录进去的高频，练出来的声码器反而会带上这份缺陷，所以这里直接停下了。请换成 44.1kHz 以上的原始录音，或者先把它们从数据集里移除，再重新开始训练"
+    "TRAINING_SOURCE_SR_TOO_LOW": "有素材的采样率低于 44.1kHz（括号里列出了具体文件）。声码器微调必须用 44.1kHz 或更高的干声——把低采样率的文件升采样，补不回本来就没录进去的高频，练出来的声码器反而会带上这份缺陷，所以这里直接停下了。请换成 44.1kHz 以上的原始录音，或者先把它们从数据集里移除，再重新开始训练",
+    "ANDROID_DOCUMENT_ERROR": "系统文件操作失败，请重新选择文件并检查访问权限。",
+    "ANDROID_ONLY": "此功能仅支持 Android。",
+    "PICK_INVALID_GROUP": "文件导入分组无效，请重新选择。",
+    "PICK_INVALID_NAME": "文件名无效，请重新选择文件。",
+    "PICK_NAME_REQUIRED": "无法读取文件名，请选择其他文件提供程序。",
+    "MODEL_CONFIG_INVALID": "模型配置缺失或无效。请同时选择 ONNX 和对应 JSON 配置。"
+  },
+  "android": {
+    "inference": "推理自动使用 XNNPACK → NNAPI → CPU，按设备能力回退。",
+    "models": "支持 ONNX 模型和完整 ZIP 模型包。此版本不提供模型训练或 Python 运行时。",
+    "storage": "模型与工程缓存保存在应用专属存储中。文件导入和导出使用系统文件选择器。卸载应用会删除专属数据，请先导出模型和工程。",
+    "language": "界面语言",
+    "downloadSource": "下载源",
+    "custom": "自定义",
+    "mirror": "镜像",
+    "assets": "推理模型资产",
+    "checkAssets": "启动时检查推理模型",
+    "missing": "缺少 {{count}} 个文件",
+    "download": "下载缺少的文件",
+    "storageTitle": "存储与清理",
+    "storageUsage": "模型 {{models}} · 缓存 {{cache}} · 日志 {{logs}}",
+    "cleanCache": "清理未使用的渲染缓存",
+    "cleanLogs": "清理旧日志",
+    "cleanup": "清理存储",
+    "cleanupConfirm": "清理可重新生成的缓存或旧日志？正在使用和可撤销恢复的音频将保留。",
+    "freed": "已释放",
+    "pythonUnsupported": "此版本不提供 Python 转换。请导入预转换 ONNX 与配套文件、完整 ZIP 模型包或预提取 NPY 索引。",
+    "primaryRequired": "请同时选中主 ONNX 模型及其配套文件。",
+    "duplicateName": "所选文件中有重名文件，请分批导入。",
+    "exportLogs": "导出日志 ZIP"
   }
 }

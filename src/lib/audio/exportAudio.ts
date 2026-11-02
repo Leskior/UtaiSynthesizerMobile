@@ -1,19 +1,32 @@
 // S63 — Audio-export orchestration: dirty-vocal pre-render (THE same funnel Play uses) → offline
 // mixdown (exportMixdown.ts) → one raw-body IPC hop → Rust encode. UI-free; the ExportAudioDialog
 // drives it and renders the phases.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../invoke";
 import i18n from "../../i18n";
 import { useProjectStore } from "../../store/project";
 import { useAudioStore } from "../../store/audio";
 import { collectDirtyVocals, renderDirtyVocals } from "../vocal/vocalRender";
 import { scoreExportableTracks } from "../vocal/exportScore";
 import { renderMixdown } from "./exportMixdown";
+import { isAndroid } from "../fileDialog";
 
 /** PCM chunk size for the IPC transfer. DELIBERATELY small (8MB): Tauri's IPC silently falls back
  *  from the custom-protocol fetch to postMessage on a rejected fetch, and that path Array.from()s
  *  the bytes into a JS number array + JSON string — for a single ~100MB body that fallback OOM-kills
  *  the WebView2 renderer (the S63 crash). Per-chunk, a stray fallback costs ~30MB transient, not GBs. */
 const PCM_CHUNK_BYTES = 8 * 1024 * 1024;
+
+/** [utai-android-saf] Base64-encode a byte view. `btoa` only takes a binary string, and
+ *  `String.fromCharCode(...bytes)` blows the call-stack on a multi-MB chunk, so the view is
+ *  walked in 8k windows and concatenated before the single `btoa` call. */
+function toBase64(bytes: Uint8Array): string {
+  const parts: string[] = [];
+  const WINDOW = 8192;
+  for (let i = 0; i < bytes.length; i += WINDOW) {
+    parts.push(String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + WINDOW))));
+  }
+  return btoa(parts.join(""));
+}
 
 export interface AudioExportParams {
   outPath: string;
@@ -57,6 +70,9 @@ export async function runAudioExport(
   //    Same collect/render funnel as Toolbar's pre-play batch (single source; sequential, cancellable).
   const tempo0 = useProjectStore.getState().tempo;
   const dirty = collectDirtyVocals(tempo0);
+  // [utai-export-diag] Trace every phase: a silent bail before the encode hop is indistinguishable
+  // from a 0-byte write once the toast is gone.
+  if (isAndroid()) console.info(`[utai-export] begin out=${params.outPath} format=${params.format} dirtyVocals=${dirty.length}`);
   if (dirty.length > 0) {
     onPhase({ kind: "vocals", total: dirty.length });
     const res = await renderDirtyVocals(dirty, tempo0, i18n.t("vocalEditor.render.laneLabel"), {
@@ -66,6 +82,7 @@ export async function runAudioExport(
     // A failed bake means the bounce would silently diverge from the project — abort loudly.
     if (res.failed > 0) throw new Error("EXPORT_VOCALS_FAILED");
   }
+  if (isAndroid()) console.info("[utai-export] vocals phase done");
   if (shouldCancel()) return { cancelled: true, peak: 0, fileBytes: 0, durationSec: 0 };
 
   // 2. Offline mixdown — read FRESH state (the bakes just deposited; tempo may not change mid-dialog,
@@ -90,6 +107,7 @@ export async function runAudioExport(
     }
     throw e;
   }
+  if (isAndroid()) console.info(`[utai-export] mixdown ok pcmBytes=${mix.pcm.byteLength} dur=${mix.durationSec}`);
   if (shouldCancel()) return { cancelled: true, peak: 0, fileBytes: 0, durationSec: 0 };
 
   // 3. Ship the PCM in raw-body CHUNKS (see PCM_CHUNK_BYTES — never one giant body, and never a
@@ -98,11 +116,10 @@ export async function runAudioExport(
   try {
     const bytes = new Uint8Array(mix.pcm.buffer, mix.pcm.byteOffset, mix.pcm.byteLength);
     await invoke("export_audio_pcm_begin", { totalBytes: bytes.byteLength });
+    // Android WebView IPC carries JSON. Transfer bounded base64 chunks.
     for (let off = 0; off < bytes.byteLength; off += PCM_CHUNK_BYTES) {
-      // slice() copies the 8MB window into a fresh, offset-0 buffer — a subarray view's byteOffset
-      // is NOT preserved through the raw-body transport, and a stale view would resend the head.
-      const chunk = bytes.slice(off, Math.min(off + PCM_CHUNK_BYTES, bytes.byteLength));
-      await invoke("export_audio_pcm_chunk", chunk);
+      const chunk = bytes.subarray(off, Math.min(off + PCM_CHUNK_BYTES, bytes.byteLength));
+      await invoke("export_audio_pcm_chunk_b64", { chunk: toBase64(chunk) });
     }
     const res = await invoke<EncodeResult>("export_audio_encode", {
       outPath: params.outPath,

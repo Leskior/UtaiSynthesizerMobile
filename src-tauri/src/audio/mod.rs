@@ -233,8 +233,8 @@ fn ffmpeg_decode_to_wav(ffmpeg: &Path, path: &Path, target_sr: Option<u32>) -> R
         cmd.args(["-f", "wav", "-acodec", "pcm_f32le", "-v", "error", "-y"])
             .arg(&temp_path)
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .creation_flags(crate::util::CREATE_NO_WINDOW);
+            .stderr(std::process::Stdio::piped());
+        crate::util::hide_console(&mut cmd);
         let output = cmd.output().map_err(|e| {
             crate::UtaiError::Audio(format!("Failed to run ffmpeg ({}): {}", ffmpeg.display(), e))
         })?;
@@ -373,12 +373,14 @@ fn probe_with_ffmpeg(path: &Path) -> Result<f64> {
 
     // `ffmpeg -i <file>` with no output file exits non-zero ("At least one output file...")
     // but still prints the container's `Duration:` to stderr after only reading the header.
-    let output = std::process::Command::new(&ffmpeg)
+    let mut probe_cmd = std::process::Command::new(&ffmpeg);
+    probe_cmd
         .arg("-i")
         .arg(path)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .creation_flags(crate::util::CREATE_NO_WINDOW)
+        .stderr(std::process::Stdio::piped());
+    crate::util::hide_console(&mut probe_cmd);
+    let output = probe_cmd
         .output()
         .map_err(|e| crate::UtaiError::Audio(format!("Failed to run ffmpeg probe: {}", e)))?;
 
@@ -406,7 +408,52 @@ fn parse_ffmpeg_duration(stderr: &str) -> Option<f64> {
     Some((h * 3600.0 + m * 60.0 + s) * 1000.0)
 }
 
+/// [utai-android-ffmpeg] Recover the nativeLibraryDir from /proc/self/maps.
+///
+/// A line looks like:
+///   7f12345000-7f12346000 r-xp 00000000 fd:01 12345 /data/app/~~abc/com.utaisynthesizer.app-xyz/lib/x86_64/libutai_lib.so
+/// so the dirname of the last field is exactly the directory the package
+/// manager extracted our .so files into.  We then hand back libffmpeg.so from
+/// there (it is extracted alongside the rest because legacy packaging is on).
+#[cfg(target_os = "android")]
+fn android_native_ffmpeg() -> Option<std::path::PathBuf> {
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    let mut dir: Option<std::path::PathBuf> = None;
+    for line in maps.lines() {
+        let path = match line.split_whitespace().last() {
+            Some(p) => p,
+            None => continue,
+        };
+        // We only need one hit: any of our own libs gives the same directory.
+        if path.ends_with("/libutai_lib.so") || path.ends_with("/libonnxruntime.so") {
+            if let Some(parent) = std::path::Path::new(path).parent() {
+                dir = Some(parent.to_path_buf());
+                break;
+            }
+        }
+    }
+    let dir = dir?;
+    let cand = dir.join("libffmpeg.so");
+    if cand.is_file() {
+        return Some(cand);
+    }
+    None
+}
+
 pub(crate) fn find_ffmpeg() -> Option<std::path::PathBuf> {
+    // [utai-android-ffmpeg] On Android there is no ffmpeg.exe: we ship a self-built
+    // static ffmpeg as libffmpeg.so inside jniLibs, and the package manager
+    // extracts it to the app's nativeLibraryDir (the only directory modern
+    // Android lets an app execve from).  The dir is not exposed to Rust, but
+    // /proc/self/maps records the exact path every mapped file came from, so
+    // read back where libutai_lib.so lives and look beside it.
+    #[cfg(target_os = "android")]
+    {
+        if let Some(p) = android_native_ffmpeg() {
+            return Some(p);
+        }
+    }
+
     // Next to the running binary (bundled — release mode)
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {

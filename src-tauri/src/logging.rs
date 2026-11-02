@@ -12,6 +12,7 @@ use tracing_subscriber::Layer;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LogEntry {
+    pub seq: u64,
     pub timestamp: String,
     pub level: String,
     pub module: String,
@@ -49,11 +50,13 @@ pub fn log_file_name(prefix: &str, date: time::Date) -> String {
 /// cap only bites when something pathological happened.
 const LOG_KEEP_DAYS: i64 = 30;
 const LOG_KEEP_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+const LOG_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const LOG_DAY_BACKUPS: u8 = 3;
 
 /// Prune old rolled log files. Called once at startup, AFTER the current file is opened.
 ///
 /// ⛔ Deliberately conservative and fail-open, in that order:
-///   * only files whose name is EXACTLY `<prefix>.<YYYY-MM-DD>` are candidates — anything
+///   * only `<prefix>.<YYYY-MM-DD>` and its numbered .1/.2/.3 size backups are candidates — anything
 ///     else in the log directory (crash dumps, a user's own notes) is never touched;
 ///   * today's file is never a candidate, whatever the caller passes;
 ///   * age first, then size, oldest-first, and it stops as soon as it is under the cap;
@@ -71,9 +74,11 @@ pub fn prune_old_logs(dir: &Path, prefix: &str, today: time::Date) {
         let Some(rest) = name.strip_prefix(prefix).and_then(|r| r.strip_prefix('.')) else {
             continue;
         };
-        // exactly YYYY-MM-DD, nothing appended — a `.1` or `.bak` suffix is not ours
-        let p: Vec<&str> = rest.split('-').collect();
-        if p.len() != 3 || rest.len() != 10 {
+        // Only our fixed size-backup suffixes are allowed; `.bak` and arbitrary files stay untouched.
+        let (date_part, shard) = rest.split_once('.').map_or((rest, None), |(d, s)| (d, Some(s)));
+        if shard.is_some_and(|s| !matches!(s, "1" | "2" | "3")) { continue; }
+        let p: Vec<&str> = date_part.split('-').collect();
+        if p.len() != 3 || date_part.len() != 10 {
             continue;
         }
         let (Ok(y), Ok(m), Ok(d)) = (
@@ -142,12 +147,13 @@ pub struct LocalDailyFile {
     date: time::Date,
     file: Option<std::fs::File>,
     open_warned: bool,
+    written: u64,
 }
 
 impl LocalDailyFile {
     pub fn new(dir: PathBuf, prefix: &'static str, offset: time::UtcOffset) -> Self {
         let date = Self::today(offset);
-        let mut this = Self { dir, prefix, offset, date, file: None, open_warned: false };
+        let mut this = Self { dir, prefix, offset, date, file: None, open_warned: false, written: 0 };
         this.file = this.open(date);
         this
     }
@@ -161,6 +167,7 @@ impl LocalDailyFile {
         match std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join(&name)) {
             Ok(f) => {
                 self.open_warned = false;
+                self.written = f.metadata().map(|m| m.len()).unwrap_or(0);
                 Some(f)
             }
             Err(e) => {
@@ -181,13 +188,33 @@ impl LocalDailyFile {
             self.file = self.open(today);
         }
     }
+
+    fn rotate_size(&mut self) {
+        self.file.take(); // close before renaming on Windows
+        let base = self.dir.join(log_file_name(self.prefix, self.date));
+        let result = (|| -> std::io::Result<()> {
+            let oldest = self.dir.join(format!("{}.{}", log_file_name(self.prefix, self.date), LOG_DAY_BACKUPS));
+            if oldest.exists() { std::fs::remove_file(oldest)?; }
+            for n in (1..LOG_DAY_BACKUPS).rev() {
+                let from = self.dir.join(format!("{}.{}", log_file_name(self.prefix, self.date), n));
+                let to = self.dir.join(format!("{}.{}", log_file_name(self.prefix, self.date), n + 1));
+                if from.exists() { std::fs::rename(from, to)?; }
+            }
+            std::fs::rename(&base, self.dir.join(format!("{}.1", log_file_name(self.prefix, self.date))))
+        })();
+        if let Err(e) = result { eprintln!("log size rotation failed: {e}"); }
+        self.file = self.open(self.date);
+    }
 }
 
 impl std::io::Write for LocalDailyFile {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.roll_if_needed();
+        if self.written > 0 && self.written.saturating_add(buf.len() as u64) > LOG_FILE_BYTES {
+            self.rotate_size();
+        }
         match self.file.as_mut() {
-            Some(f) => f.write(buf),
+            Some(f) => { let n = f.write(buf)?; self.written += n as u64; Ok(n) },
             // no sink — swallow so the non_blocking worker never wedges on errors
             None => Ok(buf.len()),
         }
@@ -204,6 +231,7 @@ impl std::io::Write for LocalDailyFile {
 pub struct LogBuffer {
     entries: Mutex<VecDeque<LogEntry>>,
     capacity: usize,
+    next_seq: std::sync::atomic::AtomicU64,
 }
 
 impl LogBuffer {
@@ -211,11 +239,13 @@ impl LogBuffer {
         Self {
             entries: Mutex::new(VecDeque::with_capacity(capacity)),
             capacity,
+            next_seq: std::sync::atomic::AtomicU64::new(1),
         }
     }
 
-    pub fn push(&self, entry: LogEntry) {
+    pub fn push(&self, mut entry: LogEntry) {
         let mut buf = self.entries.lock();
+        entry.seq = self.next_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if buf.len() >= self.capacity {
             buf.pop_front();
         }
@@ -234,6 +264,10 @@ impl LogBuffer {
             .filter(|e| e.timestamp.as_str() > after_timestamp)
             .cloned()
             .collect()
+    }
+
+    pub fn after_seq(&self, after: u64) -> Vec<LogEntry> {
+        self.entries.lock().iter().filter(|entry| entry.seq > after).cloned().collect()
     }
 }
 
@@ -267,6 +301,7 @@ impl<S: Subscriber> Layer<S> for BufferLayer {
         let timestamp = format_timestamp(now);
 
         self.buffer.push(LogEntry {
+            seq: 0, // assigned under the buffer lock, independently of wall-clock resolution
             timestamp,
             level: meta.level().to_string().to_uppercase(),
             module: meta
@@ -304,60 +339,14 @@ impl Visit for MessageVisitor {
     }
 }
 
-fn format_timestamp(_time: std::time::SystemTime) -> String {
-    #[cfg(windows)]
-    {
-        #[repr(C)]
-        #[allow(non_snake_case)]
-        struct SYSTEMTIME {
-            wYear: u16, wMonth: u16, wDayOfWeek: u16, wDay: u16,
-            wHour: u16, wMinute: u16, wSecond: u16, wMilliseconds: u16,
-        }
-        extern "system" {
-            fn GetLocalTime(lpSystemTime: *mut SYSTEMTIME);
-        }
-        let mut st = SYSTEMTIME {
-            wYear: 0, wMonth: 0, wDayOfWeek: 0, wDay: 0,
-            wHour: 0, wMinute: 0, wSecond: 0, wMilliseconds: 0,
-        };
-        unsafe { GetLocalTime(&mut st); }
-        format!(
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}",
-            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds
-        )
-    }
-    #[cfg(not(windows))]
-    {
-        let duration = _time
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
-        let secs = duration.as_secs();
-        let millis = duration.subsec_millis();
-        let total_days = secs / 86400;
-        let day_secs = secs % 86400;
-        let h = day_secs / 3600;
-        let m = (day_secs % 3600) / 60;
-        let s = day_secs % 60;
-        let (year, month, day) = days_to_ymd(total_days as i64 + 719468);
-        format!(
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}",
-            year, month, day, h, m, s, millis
-        )
-    }
-}
+static LOG_OFFSET: std::sync::OnceLock<time::UtcOffset> = std::sync::OnceLock::new();
 
-#[cfg(not(windows))]
-fn days_to_ymd(days: i64) -> (i64, u32, u32) {
-    let era = if days >= 0 { days } else { days - 146096 } / 146097;
-    let doe = (days - era * 146097) as u32;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    (y, m, d)
+pub fn set_log_offset(offset: time::UtcOffset) { let _ = LOG_OFFSET.set(offset); }
+
+fn format_timestamp(timestamp: std::time::SystemTime) -> String {
+    let datetime: time::OffsetDateTime = timestamp.into();
+    datetime.to_offset(*LOG_OFFSET.get_or_init(|| time::UtcOffset::UTC))
+        .format(LINE_TIME_FORMAT).unwrap_or_else(|_| datetime.unix_timestamp().to_string())
 }
 
 /// S68e fullportable: RELEASE builds root the logs next to the exe (`<install>\logs`)
@@ -403,13 +392,53 @@ pub fn legacy_log_dir() -> PathBuf {
                 .join("logs");
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "android")]
     {
-        if let Some(data) = dirs_next::data_local_dir() {
+        return android_app_dir().join("files/logs");
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "android")))]
+    {
+        // No `dirs-next` on the mobile build: read the same XDG/HOME facts directly.
+        if let Some(data) = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share"))
+            })
+        {
             return data.join("com.utaisynthesizer.app").join("logs");
         }
     }
     PathBuf::from(".").join("logs")
+}
+
+// Resolve before Tauri setup without dispatching JNI work to the Android main thread.
+// Reading our own process identity also supports isolated release checks and work profiles.
+#[cfg(target_os = "android")]
+pub fn android_app_dir() -> PathBuf {
+    if let Some(path) = std::env::var_os("UTAI_ANDROID_APP_DIR") { return PathBuf::from(path); }
+    let cmdline = std::fs::read_to_string("/proc/self/cmdline").unwrap_or_default();
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    android_private_dir(&cmdline, &status)
+}
+
+#[cfg(any(target_os = "android", test))]
+fn android_private_dir(cmdline: &str, status: &str) -> PathBuf {
+    let process = cmdline.split('\0').next().unwrap_or("");
+    let package = process.split(':').next().unwrap_or("");
+    let package = if package.contains('.') && package.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'_') {
+        package
+    } else { "com.utaisynthesizer.app" };
+    let uid = status.lines().find_map(|line| line.strip_prefix("Uid:")?.split_whitespace().next()?.parse::<u32>().ok()).unwrap_or(0);
+    let user = uid / 100_000;
+    if user == 0 { PathBuf::from("/data/data").join(package) }
+    else { PathBuf::from(format!("/data/user/{user}")).join(package) }
+}
+
+#[test]
+fn android_private_directories_follow_install_identity() {
+    assert_eq!(android_private_dir("com.utaisynthesizer.app\0", "Uid:\t10123\t10123"), PathBuf::from("/data/data/com.utaisynthesizer.app"));
+    assert_eq!(android_private_dir("com.utaisynthesizer.app.releasecheck:worker\0", "Uid:\t1010123\t1010123"), PathBuf::from("/data/user/10/com.utaisynthesizer.app.releasecheck"));
+    assert_eq!(android_private_dir("../bad/path", ""), PathBuf::from("/data/data/com.utaisynthesizer.app"));
 }
 
 /// S68e one-time move of the legacy log home into the merged location — log files AND
@@ -477,6 +506,44 @@ pub(crate) fn foreign_live_session_in(dir: &PathBuf) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cursor_keeps_same_timestamp_and_backward_clock_events() {
+        let buffer = super::LogBuffer::new(2);
+        for timestamp in ["2026-11-02T12:00:00.000", "2026-11-02T12:00:00.000", "2026-11-01T01:00:00.000"] {
+            buffer.push(super::LogEntry { seq: 0, timestamp: timestamp.into(), level: "INFO".into(), module: "test".into(), message: timestamp.into() });
+        }
+        let events = buffer.after_seq(1);
+        assert_eq!(events.iter().map(|e| e.seq).collect::<Vec<_>>(), [2, 3]);
+        assert!(buffer.after_seq(3).is_empty());
+    }
+
+    #[test]
+    fn panel_timestamp_uses_the_file_timezone_with_offset() {
+        super::set_log_offset(time::UtcOffset::from_hms(8, 0, 0).unwrap());
+        assert_eq!(super::format_timestamp(std::time::UNIX_EPOCH), "1970-01-01T08:00:00.000000 (UTC+08:00)");
+    }
+
+    #[test]
+    fn current_day_size_rotation_keeps_a_bounded_recent_tail() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("utai_size_roll_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut writer = super::LocalDailyFile::new(dir.clone(), "utai.log", time::UtcOffset::UTC);
+        let base = super::log_file_name("utai.log", writer.date);
+        writer.write_all(b"one\n").unwrap();
+        for value in [b"two\n", b"tri\n", b"four", b"five"] {
+            writer.written = super::LOG_FILE_BYTES;
+            writer.write_all(value).unwrap();
+        }
+        writer.flush().unwrap();
+        assert_eq!(std::fs::read(dir.join(&base)).unwrap(), b"five");
+        assert_eq!(std::fs::read(dir.join(format!("{base}.1"))).unwrap(), b"four");
+        assert_eq!(std::fs::read(dir.join(format!("{base}.3"))).unwrap(), b"two\n");
+        assert!(!dir.join(format!("{base}.4")).exists());
+        drop(writer);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     /// S172. The three things that matter, all in one place because a retention bug is a
     /// data-loss bug: it removes what it should, KEEPS what it should (a pruner that
@@ -496,6 +563,7 @@ mod tests {
         };
         // ours, too old (>30 days)
         write("utai.log.2026-01-01", 10);
+        write("utai.log.2026-01-01.1", 10);
         write("utai.log.2026-08-01", 10);
         // ours, inside the window
         write("utai.log.2026-09-01", 10);
@@ -504,6 +572,7 @@ mod tests {
         write("utai.log.2026-09-21", 10);
         // ours-looking but NOT ours: suffixed, malformed, a different prefix, a crash dump
         write("utai.log.2026-09-01.bak", 10);
+        write("utai.log.2026-01-01.9", 10);
         write("utai.log.2026-9-1", 10);
         write("utai.log.not-a-date", 10);
         write("other.log.2026-01-01", 10);
@@ -519,6 +588,8 @@ mod tests {
         for gone in ["utai.log.2026-01-01", "utai.log.2026-08-01"] {
             assert!(!left.contains(gone), "should have pruned {gone}: {left:?}");
         }
+        assert!(!left.contains("utai.log.2026-01-01.1"));
+        assert!(left.contains("utai.log.2026-01-01.9"));
         for kept in [
             "utai.log.2026-09-01",
             "utai.log.2026-09-20",

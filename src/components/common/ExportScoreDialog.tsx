@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { destFileName, saveTarget } from "../../lib/fileDialog";
 import { useTranslation } from "react-i18next";
 import { useProjectStore } from "../../store/project";
 import { useAppStore } from "../../store/app";
@@ -58,16 +58,16 @@ export function ExportScoreDialog({ onClose }: { onClose: () => void }) {
     // ust is single-track-per-file: several tracks land in one zip at the chosen location.
     const ext = format === "midi" ? "mid" : format === "ust" && chosen.length > 1 ? "zip" : format;
     const base = (projectName || "export").replace(/[<>:"/\\|?*]/g, "_");
-    const outPath = await saveDialog({
+    const outPath = await saveTarget({
       title: t("export.scoreTitle"),
-      defaultPath: `${base}.${ext}`,
+      defaultName: `${base}.${ext}`,
       filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
     });
     if (!outPath || typeof outPath !== "string") return;
     setBusy(true);
     try {
       await runScoreExport(format, outPath, chosen.map((c) => c.trackId));
-      const name = outPath.replace(/^.*[\\/]/, "");
+      const name = destFileName(outPath);
       useAppStore.getState().showToast(`${t("export.done")} · ${name}`, "success");
       onClose();
     } catch (e) {

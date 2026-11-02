@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../invoke";
 import { useProjectStore } from "../../store/project";
 import { buildAutosaveJson } from "./bundle";
 
@@ -101,7 +101,13 @@ export function installAutosave(): () => void {
       schedule();
     }
   });
+  const onHidden = () => { if (document.visibilityState === "hidden") void flushAutosaveNow(); };
+  const onPageHide = () => { void flushAutosaveNow(); };
+  document.addEventListener("visibilitychange", onHidden);
+  window.addEventListener("pagehide", onPageHide);
   return () => {
+    document.removeEventListener("visibilitychange", onHidden);
+    window.removeEventListener("pagehide", onPageHide);
     clearTimeout(debounceTimer);
     unsub();
   };

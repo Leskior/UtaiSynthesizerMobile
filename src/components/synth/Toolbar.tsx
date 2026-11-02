@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../../lib/invoke";
 import { useProjectStore, useTimeAxis } from "../../store/project";
 import { useAudioStore } from "../../store/audio";
 import { useAppStore } from "../../store/app";
@@ -15,6 +15,13 @@ import { sliceLaneGroupAtPlayhead, deleteLanePiece, liveSelectedLane } from "../
 import { Dropdown } from "../common/Dropdown";
 import { OverviewMap } from "./OverviewMap";
 import "./Toolbar.css";
+import { Icon } from "../common/Icon";
+import { ActionSheet } from "../common/ActionSheet";
+import { useWorkspaceStore } from "../../store/workspace";
+import { addVocalToWorkspace, importWorkspaceAudio, openSegmentEditor } from "../../lib/workspaceActions";
+import { importScoreFile } from "../../lib/vocal/import";
+import { routeUndo, routeRedo } from "../../store/history";
+import { TrackInspector } from "./TrackInspector";
 
 // Editable time-signature options (house-styled custom Dropdown — no native <select>). Numerator 1–16
 // covers every common meter (5/4, 7/8, 12/8, …); denominator is restricted to powers of two — the only
@@ -23,12 +30,15 @@ const TS_NUM_OPTIONS = Array.from({ length: 16 }, (_, i) => ({ value: i + 1, lab
 const TS_DEN_OPTIONS = [2, 4, 8, 16].map((d) => ({ value: d, label: String(d) }));
 
 export function Toolbar() {
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const { timelineTool, setTimelineTool, setInspectorOpen, inspectorOpen, view } = useWorkspaceStore();
   const { t } = useTranslation();
   const { tempo, setTempo, playheadTick, setPlayhead, timeSignature, setTimeSignature } =
     useProjectStore();
   const timeAxis = useTimeAxis();
   const { isPlaying, setPlaying, seeking, scheduleVersion, preparing } = useAudioStore();
-  const { selectedSegment, clearSelection, snapSegments, snapPlayhead, toggleSnapSegments, toggleSnapPlayhead } = useAppStore();
+  const { selectedSegment, clearSelection, snapSegments, snapPlayhead, toggleSnapSegments, toggleSnapPlayhead, workflowSegmentId } = useAppStore();
   const { deleteSegments } = useProjectStore();
   const animRef = useRef<number>(0);
   const baseTickRef = useRef(0);
@@ -323,12 +333,6 @@ export function Toolbar() {
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) {
         return;
       }
-      // The full-screen training page covers the DAW: space/Delete/Ctrl+K must not
-      // start playback of, or edit, the invisible timeline underneath (live-test hit:
-      // space during dataset preview started hidden-DAW playback on top of it).
-      if (useAppStore.getState().trainingPageOpen) {
-        return;
-      }
       // Delete is pane-scoped: when a bottom-dock editor pane is FOCUSED (workflow OR ② vocal), Delete
       // acts THERE (ReactFlow node / vocal note, each gated on the same activePane) — never ALSO on a
       // timeline segment. ⚠ The guard is `!== "timeline"` (NOT `=== "workflow"`): with the vocal pane a
@@ -379,10 +383,12 @@ export function Toolbar() {
   }, []);
 
   return (
+    <>
     <div className="toolbar">
       <div className="toolbar-section transport">
         <button
           className="transport-btn"
+          aria-label={t("mobile.returnStart")}
           onClick={handleReturnToStart}
         >
           <span className="transport-icon icon-return" />
@@ -390,6 +396,7 @@ export function Toolbar() {
         <button
           className={`transport-btn play ${isPlaying ? "playing" : ""} ${autoRendering ? "rendering" : ""} ${preparing && !autoRendering ? "preparing" : ""}`}
           onClick={handleTogglePlay}
+          aria-label={t(isPlaying ? "mobile.pause" : "mobile.play")}
           title={autoRendering ? t("vocalEditor.render.autoRenderingCancel") : preparing ? t("transport.preparing") : undefined}
         >
           {isPlaying
@@ -408,6 +415,8 @@ export function Toolbar() {
         <input
           type="number"
           className="tempo-input mono"
+          aria-label={t("toolbar.bpm")}
+          inputMode="numeric"
           value={tempo}
           min={20}
           max={400}
@@ -494,7 +503,36 @@ export function Toolbar() {
       </div>
 
       <div className="toolbar-spacer" />
+      <div className={`studio-tools${view === "editor" ? " editor-tools" : ""}`}>
+        <button className="chrome-icon studio-zoom" aria-label={t("mobile.zoomOut")} onClick={() => { const s = useAppStore.getState(); s.setZoom(s.zoom / 1.25); }}><Icon name="zoomOut" size={18} /></button>
+        <button className="chrome-icon studio-zoom" aria-label={t("mobile.zoomIn")} onClick={() => { const s = useAppStore.getState(); s.setZoom(s.zoom * 1.25); }}><Icon name="zoomIn" size={18} /></button>
+        <button className={`chrome-icon studio-secondary-tools ${timelineTool === "edit" ? "active" : ""}`} aria-label={t("mobile.partActions")} onClick={() => setToolsOpen(true)}><Icon name="settings" size={18} /></button>
+        <button className="chrome-icon studio-add" aria-label={t("mobile.addMaterial")} onClick={() => setAddOpen(true)}><Icon name="plus" size={20} /></button>
+      </div>
     </div>
+    <div className="workspace-status"><span className="gesture-hint">{t(view === "editor" ? workflowSegmentId ? "mobile.workflowHint" : "mobile.handHint" : timelineTool === "navigate" ? "mobile.browseHint" : "mobile.editHint")}</span><button className="status-project" onClick={() => setToolsOpen(true)}>{t(view === "editor" ? "mobile.partActions" : timelineTool === "navigate" ? "mobile.browse" : "mobile.editMode")} <span aria-hidden="true">▾</span></button></div>
+    {toolsOpen && <ActionSheet title={t("mobile.partActions")} onClose={() => setToolsOpen(false)}>
+      <div className="sheet-tabs"><button className={timelineTool === "navigate" ? "active" : ""} onClick={() => setTimelineTool("navigate")}><Icon name="hand" size={16} /> {t("mobile.browse")}</button><button className={timelineTool === "edit" ? "active" : ""} onClick={() => setTimelineTool("edit")}><Icon name="select" size={16} /> {t("mobile.editMode")}</button></div>
+      <p className="settings-note">{t(timelineTool === "navigate" ? "mobile.browseHint" : "mobile.editHint")}</p>
+      <label className="sheet-meter">{t("mobile.timeSignature")}<select aria-label={t("mobile.beatsPerBar")} value={timeSignature[0]} onChange={e => setTimeSignature(Number(e.target.value), timeSignature[1])}>{TS_NUM_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select><span>/</span><select aria-label={t("mobile.beatUnit")} value={timeSignature[1]} onChange={e => setTimeSignature(timeSignature[0], Number(e.target.value))}>{TS_DEN_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
+      <div className="sheet-menu-items">
+        <button disabled={!selectedSegment} onClick={() => { if (selectedSegment) openSegmentEditor(selectedSegment.trackId, selectedSegment.segmentId); setToolsOpen(false); }}><span>{t("mobile.openEditor")}</span><Icon name="editor" /></button>
+        <button onClick={() => { setToolsOpen(false); setInspectorOpen(true); }}><span>{t("mobile.trackSettings")}</span><Icon name="settings" /></button>
+        <button onClick={() => { routeUndo(); setToolsOpen(false); }}>{t("menu.undo")}<Icon name="undo" /></button>
+        <button onClick={() => { routeRedo(); setToolsOpen(false); }}>{t("menu.redo")}<Icon name="redo" /></button>
+        <button disabled={!selectedSegment} onClick={() => { handleSplit(); setToolsOpen(false); }}>{t("toolbar.split")}</button>
+        <button disabled={!selectedSegment} onClick={() => { handleDelete(); setToolsOpen(false); }}>{t("toolbar.delete")}</button>
+        <button onClick={toggleSnapSegments}>{t("toolbar.snapClipTip")}<span>{snapSegments ? "✓" : "—"}</span></button>
+        <button onClick={toggleSnapPlayhead}>{t("toolbar.snapPlayheadTip")}<span>{snapPlayhead ? "✓" : "—"}</span></button>
+      </div>
+    </ActionSheet>}
+    {addOpen && <ActionSheet title={t("mobile.addMaterial")} onClose={() => setAddOpen(false)}><div className="sheet-menu-items">
+      <button onClick={() => { setAddOpen(false); addVocalToWorkspace(); }}><Icon name="note" /><span>{t("mobile.createVocal")}</span><Icon name="plus" /></button>
+      <button onClick={() => { setAddOpen(false); void importWorkspaceAudio(); }}><Icon name="audio" /><span>{t("toolbar.importAudio")}</span><Icon name="plus" /></button>
+      <button onClick={() => { setAddOpen(false); void importScoreFile(); }}><Icon name="editor" /><span>{t("menu.import")}</span><Icon name="plus" /></button>
+    </div></ActionSheet>}
+    {inspectorOpen && <TrackInspector onClose={() => setInspectorOpen(false)} />}
+    </>
   );
 }
 

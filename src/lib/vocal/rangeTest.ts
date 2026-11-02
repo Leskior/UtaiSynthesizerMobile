@@ -11,7 +11,7 @@
 // 1/16 @ 120 bpm (= 6 frames @ 50 fps) 「あ」 notes with equal rests between. Ranges are the
 // longest CONTIGUOUS runs (comfort within usable). v1's numbers are per-model — never reuse.
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../invoke";
 import { listen } from "@tauri-apps/api/event";
 import i18n from "../../i18n";
 import { backendErrorMessage, isBusyError, isCancelError } from "../backendError";

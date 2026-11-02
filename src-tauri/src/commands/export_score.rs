@@ -64,12 +64,35 @@ const TICKS_PER_BEAT: i64 = 480;
 
 #[tauri::command]
 pub async fn export_score_files(
+    app: tauri::AppHandle,
     format: String,
     path: String,
     tempo: f64,
     time_sig: [u32; 2],
     tracks: Vec<ExportTrack>,
 ) -> Result<(), String> {
+    // [utai-android-saf] `path` may be a `content://` URI from the Android save dialog. The
+    // writers below all use std::fs (zip wants a real file; yaml/midi use std::fs::write), so a
+    // URI is written to a staging file first and copied across afterwards. Leaving the writers
+    // untouched also keeps their unit tests honest — they test formats, not destinations.
+    let saf = crate::util::is_content_uri(&path);
+    let staging = if saf {
+        Some(std::env::temp_dir().join(format!(
+            "utai_score_{}_{}.{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0),
+            format
+        )))
+    } else {
+        None
+    };
+    let write_path = staging
+        .as_ref()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.clone());
     if !matches!(format.as_str(), "ust" | "ustx" | "midi") {
         return Err(format!("EXPORT_SCORE_UNSUPPORTED: {format}"));
     }
@@ -88,13 +111,19 @@ pub async fn export_score_files(
     // 写盘/zip 是重活 → spawn_blocking(仓库惯例,见 storage.rs / midi_extract.rs)。
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         match format.as_str() {
-            "ust" => export_ust(&path, bpm, &tracks),
-            "ustx" => export_ustx(&path, bpm, time_sig, &tracks),
-            _ => export_midi(&path, bpm, time_sig, &tracks), // 开头已验证 format ∈ 三者
+            "ust" => export_ust(&write_path, bpm, &tracks),
+            "ustx" => export_ustx(&write_path, bpm, time_sig, &tracks),
+            _ => export_midi(&write_path, bpm, time_sig, &tracks), // 开头已验证 format ∈ 三者
         }
     })
     .await
-    .map_err(|e| format!("EXPORT_SCORE_WRITE_FAIL: join: {e}"))?
+    .map_err(|e| format!("EXPORT_SCORE_WRITE_FAIL: join: {e}"))??;
+    if let Some(tmp) = staging {
+        let copied = crate::util::copy_file_to_dest(&app, &tmp, &path);
+        let _ = std::fs::remove_file(&tmp);
+        copied?;
+    }
+    Ok(())
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -550,14 +579,15 @@ mod tests {
         dir.join(format!("{}_{name}", std::process::id()))
     }
 
+    /// Unit tests exercise the WRITERS, not the destination plumbing (which needs an AppHandle
+    /// for SAF). `export_score_files` only adds a staging copy around these same three calls.
     fn export(format: &str, path: &std::path::Path, tempo: f64, ts: [u32; 2], tracks: Vec<ExportTrack>) -> Result<(), String> {
-        tauri::async_runtime::block_on(export_score_files(
-            format.to_string(),
-            path.to_string_lossy().into_owned(),
-            tempo,
-            ts,
-            tracks,
-        ))
+        let p = path.to_string_lossy().into_owned();
+        match format {
+            "ust" => export_ust(&p, tempo, &tracks),
+            "ustx" => export_ustx(&p, tempo, ts, &tracks),
+            _ => export_midi(&p, tempo, ts, &tracks),
+        }
     }
 
     fn import_back(path: &std::path::Path) -> ImportedScore {
