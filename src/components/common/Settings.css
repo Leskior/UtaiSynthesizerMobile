@@ -419,3 +419,15 @@
 .settings-ws-msg {
   margin: 2px 0 0 10px;
 }
+
+.asset-pack { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+.asset-pack progress { width: 100%; height: 10px; accent-color: var(--accent-primary); }
+.asset-pack-bytes { font-size: 11px; font-variant-numeric: tabular-nums; margin: 3px 0 8px; }
+.asset-pack details { margin-top: 8px; font-size: 11px; }
+.asset-pack summary { cursor: pointer; }
+.asset-pack ul { padding: 0; margin: 8px 0; list-style: none; }
+.asset-pack li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; padding: 6px 0; border-top: 1px solid var(--border-subtle); }
+.asset-file-name { overflow-wrap: anywhere; }
+.asset-file-state { color: var(--text-secondary); }
+.asset-file-state.installed { color: var(--accent-primary); }
+.asset-file-size { grid-column: 1 / -1; color: var(--text-secondary); font-variant-numeric: tabular-nums; }

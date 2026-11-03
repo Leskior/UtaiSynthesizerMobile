@@ -30,7 +30,7 @@
 
 主要实现入口：`src/lib/workspaceLayout.ts`、`src/lib/useWorkspaceLayout.ts`、`src/store/workspace.ts`、`src/lib/useTouchCanvas.ts`、`src/styles/adaptive.css`、`src/components/synth/WorkspaceNavigation.tsx`、`TrackInspector.tsx` 和 `src/components/common/ActionSheet.tsx`。导航状态为临时 UI 状态，不写入工程文件；既有编辑器继续负责编辑与推理。
 
-Android 图标来自 `src-tauri/icons/android/` 的多密度 PNG；前景对应根目录图案，自适应图标以 72dp 居中层保留圆环，背景使用原图深色。`scripts/android/build-arm64.ps1` 每次同步到生成项目，避免生成目录恢复为 Tauri 图标。生成源配置为 `scripts/android/icon.json`；重新生成图片时保留仓库中的自适应前景 XML。
+Android 图标来自 `src-tauri/icons/android/` 的多密度 PNG；前景对应根目录图案，自适应前景四边按 `19.444444%` 留白，使图案占 108 单位图层中的 66 单位安全区，随启动器请求尺寸同比缩放，背景使用原图的 `#1d2422`。旧版固定 72dp 居中层在小尺寸下会裁切圆环、大尺寸下图案过小，已在 0.12.4.1 修复。`scripts/android/build-arm64.ps1` 每次同步到生成项目，避免生成目录恢复为 Tauri 图标。生成源配置为 `scripts/android/icon.json`；重新生成图片时保留仓库中的自适应前景 XML。原生遮罩验证见 [图标与更新修复记录](ANDROID_ICON_AND_UPDATE_2026-11-03.md)。
 
 ## 验证与证据边界
 
@@ -60,3 +60,6 @@ Android 图标来自 `src-tauri/icons/android/` 的多密度 PNG；前景对应�
 ## 仍须真机验收
 
 原生 ARM 手机的刘海/挖孔、手势导航、不同输入法、字体放大、折叠屏和多窗口组合仍须实测；精细音高/音素/节点连线的长工程触控回归也未穷尽。本轮不宣称完成全部模型族、后台/锁屏、合成性能或系统返回手势的完整验收。
+
+
+本轮触摸遗漏修复与验证范围见 [Android 触摸审计](ANDROID_TOUCH_AUDIT_2026-11-03.md)。版本规则见 [更新说明](ANDROID_UPDATES.md)。

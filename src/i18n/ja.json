@@ -1,5 +1,50 @@
 {
+  "renderProgress": {
+    "title": "歌声レンダリング",
+    "preparing": "準備中…",
+    "loading": "モデルを読み込み中…",
+    "features": "楽譜特徴を生成中…",
+    "decode": "歌声を合成中…",
+    "postprocess": "処理・結合中…",
+    "saving": "音声を保存中…",
+    "waveform": "波形を生成中…",
+    "repair": "音域補修 · {{current}} 回目",
+    "chunk": "ブロック {{current}} / {{total}}",
+    "cancel": "キャンセル",
+    "cancelling": "現在の計算終了後にキャンセル…",
+    "stopping": "中止中",
+    "percent": "今回 {{percent}}%"
+  },
+  "horizontalScroll": "横スクロール",
+  "androidCpu": {
+    "title": "推論のパフォーマンス", "backend": "計算方式", "threads": "並列スレッド数",
+    "auto": "自動（XNNPACK / NNAPI / CPU）", "xnnpack": "XNNPACK / CPU", "cpu": "CPU のみ", "legacy": "旧設定（比較用）",
+    "automaticThreads": "自動（最大 4 スレッド）", "apply": "適用", "saved": "保存しました。次の推論から適用されます",
+    "help": "既定で CPU 並列最適化が有効です。遅い場合は XNNPACK / CPU と CPU のみを比較できます。スレッド数が多いほど速いとは限りません。タスク終了後に適用してください。CPU 時間とスレッド状態はログに記録されます。"
+  },
+  "assetDownloads": {
+    "retryTuning": "自動ピッチを再試行", "tuningFailed": "自動ピッチモデルにエラーが発生したため自動再試行を停止しました。設定のモデル一覧から再試行できます。音符合成は引き続き利用できます。",
+    "rangeCost": "音域外の音符の修復には追加合成を繰り返すため、スマートフォンでは時間がかかります。無効にすると速くなりますが、一部の音符が無音や歪みになる場合があります。",
+    "aux-inference": "歌声合成・音声解析モデル",
+    "aux-autotune": "自動ピッチモデル",
+    "count": "{{done}} / {{total}} ファイルをインストール済み",
+    "files": "ファイルの状態",
+    "installed": "インストール済み", "missing": "未取得", "partial": "再開可能",
+    "download": "ダウンロード中", "verifying": "検証中", "paused": "一時停止中。取得済みデータは保持されます"
+  },
   "mobile": {
+    "trackHeight": "トラックの高さ",    "noteHeight": "ノートの高さ",
+
+    "noteActions": "ノート操作",
+    "selectAll": "全ノートを選択",
+    "clearSelection": "選択を解除",
+    "editLyric": "歌詞を編集",
+    "duplicateNotes": "1グリッドずらして複製",
+    "nudgeLeft": "1グリッド左へ",
+    "nudgeRight": "1グリッド右へ",
+    "nudgeUp": "半音上げる",
+    "nudgeDown": "半音下げる",
+
     "workflowHint": "ドラッグで移動・ピンチで拡大・端子を順にタップで接続",
     "timeSignature": "拍子", "beatsPerBar": "小節の拍数", "beatUnit": "拍の単位", "moveUp": "トラックを上へ", "moveDown": "トラックを下へ",
     "workspaces": "ワークスペース", "arrange": "編曲", "editor": "編集", "library": "リソース", "more": "その他",
@@ -1251,6 +1296,19 @@
     "PICK_INVALID_NAME": "ファイル名が無効です。選び直してください。",
     "PICK_NAME_REQUIRED": "ファイル名を取得できません。別のファイルプロバイダーをお試しください。",
     "MODEL_CONFIG_INVALID": "モデル設定がないか無効です。ONNX と対応する JSON をまとめて選択してください。"
+  },
+  "androidUpdate": {
+    "title": "バージョンと更新",
+    "automatic": "起動するたびに更新を確認",
+    "source": "下で設定した GitHub ミラーから Mobile ARM64 の正式版を確認し、失敗時は直接接続を試します。",
+    "check": "更新を確認",
+    "checking": "確認中…",
+    "upToDate": "最新の正式版です",
+    "failed": "更新を確認できませんでした。ネット接続または GitHub の接続先を変更して再試行してください。",
+    "available": "新しいバージョン {{version}} があります",
+    "body": "新しい Android APK をダウンロードできます。ブラウザーで APK の URL を開き、インストールは Android で確認します。編集中のプロジェクトは開いたままです。",
+    "later": "後で",
+    "download": "APK をダウンロード"
   },
   "android": {
     "inference": "推論は XNNPACK → NNAPI → CPU の順に端末に応じて実行します。",

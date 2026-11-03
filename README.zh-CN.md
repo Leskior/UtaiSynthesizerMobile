@@ -1,10 +1,10 @@
 # UtaiSynthesizer Mobile
 
-这是基于 [UtaiSynthesizer 上游桌面版](https://github.com/yasoukyoku/UtaiSynthesizer) 源码开发的 **Android 专用 fork**。本项目仓库为 [Leskior/UtaiSynthesizerMobile](https://github.com/Leskior/UtaiSynthesizerMobile)。目标为 `arm64-v8a`，Android 7.0 / API 24 起；当前版本 0.12.4，已构建签名 Release APK。本仓库不承担桌面产品兼容维护。
+这是基于 [UtaiSynthesizer 上游桌面版](https://github.com/yasoukyoku/UtaiSynthesizer) 源码开发的 **Android 专用 fork**。本项目仓库为 [Leskior/UtaiSynthesizerMobile](https://github.com/Leskior/UtaiSynthesizerMobile)。目标为 `arm64-v8a`，Android 7.0 / API 24 起；当前版本 **0.12.4.1**，第四段为 Android 修订号。本仓库不承担桌面产品兼容维护。
 
 项目是本地歌声合成与 AI 翻唱工作站：React / TypeScript 界面、Tauri Android 桥接、Rust 音频处理与 ONNX Runtime 推理。代码接入情况与设备验收分开记录，不将构建通过等同于全部功能可用。
 
-下载：[v0.12.4 Android ARM64 Release APK（25.67 MiB）](https://github.com/Leskior/UtaiSynthesizerMobile/releases/tag/android-v0.12.4)。已有 Debug 版的用户请先导出工程，跨签名不能直接覆盖安装。
+下载：[v0.12.4.1 Android ARM64 Release APK（25.72 MiB）](https://github.com/Leskior/UtaiSynthesizerMobile/releases/tag/android-v0.12.4.1)。可覆盖旧正式版；已有 Debug 版的用户请先导出工程，跨签名不能直接覆盖安装。
 
 ## Android 范围
 
@@ -14,9 +14,14 @@
 - 优先导入完整 UTAI ZIP 模型包；直接导入 ONNX 时，在系统多选界面同时选择同名 JSON 和引用的 NPY 等附件。RVC 索引接受预提取 NPY，不转换 FAISS `.index`。
 - 两款目录内的 UVR MDX-Net Karaoke 模型已经是 ONNX，Rust 可按上游文件指纹生成对应配置，无需 Python。其它模型通常须提供预转换 ONNX 与配套配置。
 - 系统文件选择、另存为和目录导出走 Android Storage Access Framework。正常使用不需要应用宝共享目录。
-- 推理使用 XNNPACK → NNAPI → CPU 尝试链；是否采用具体硬件加速取决于模型和设备。尚无原生 ARM64 手机性能结论。
+- 推理使用 XNNPACK → NNAPI → CPU 尝试链；是否采用具体硬件加速取决于模型和设备。0.12.4.1 已在原生 ARM64 手机实测：12 秒 RVC 短谱在会话复用时合成 24.00 秒，触摸滚动条、WAV 和日志导出通过；[结果与适用范围](docs/ANDROID_PHONE_PERFORMANCE_2026-11-03.md)。
 
 ## 使用和开发
+
+- [0.12.4.1 发布说明](docs/releases/v0.12.4.1.md)
+- [人声渲染进度、修补轮次与取消](docs/ANDROID_RENDER_PROGRESS.md)
+
+- [0.12.4.1 下载进度、CPU 配置与手机慢速排查](docs/ANDROID_PERFORMANCE_2026-11-03.md)
 
 - [Android 用户指南](docs/user-guide.zh-CN.md)
 - [手机横竖屏布局、手势与界面截图](docs/ANDROID_MOBILE_UI.md)
@@ -24,6 +29,8 @@
 - [当前交接与验证结果](docs/ANDROID_PORT_HANDOFF.md)
 - [ARM64 构建说明](scripts/android/README.md)
 - [Release 构建、签名与备份](docs/ANDROID_RELEASE.md)
+- [应用启动更新检查与 GitHub 访问设置](docs/ANDROID_UPDATES.md)
+- [0.12.4.1 图标裁切修复与验证](docs/ANDROID_ICON_AND_UPDATE_2026-11-03.md)
 - [仓库结构与本地文件清理](docs/REPOSITORY.md)
 - [用户执行的历史应用宝运行证据](docs/ANDROID_ARM64_RUNTIME_VERIFICATION.md)
 
@@ -48,3 +55,6 @@ Debug APK 输出：`src-tauri/gen/android/app/build/outputs/apk/arm64/debug/app-
 ## 许可与模型
 
 项目遵循 [AGPL-3.0](LICENSE)。保留上游及第三方声明，完整致谢见 [NOTICE.md](NOTICE.md)。APK 不包含歌手声音模型；辅助权重与自带模型有各自许可，部分禁止商用。请遵守声音、歌曲和模型的授权条件。安全问题参考 [SECURITY.md](SECURITY.md)。
+
+
+本轮触摸遗漏修复与验证范围见 [Android 触摸审计](docs/ANDROID_TOUCH_AUDIT_2026-11-03.md)。版本规则见 [更新说明](docs/ANDROID_UPDATES.md)。

@@ -7,6 +7,20 @@ if (-not (Test-Path -LiteralPath $ffmpeg)) {
     throw 'Build the arm64 encoders first with scripts/android/build-ffmpeg-arm64.sh'
 }
 . (Join-Path $Workspace '_tools/env_android.ps1')
+# Direct Gradle builds do not run Tauri CLI's version synchronization.
+$tauriConfig = Get-Content (Join-Path $repoRoot 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json
+$packageVersion = $tauriConfig.version
+if ($packageVersion -notmatch '^(\d+\.\d+\.\d+)\+android\.(\d+)$') { throw 'App version must be upstream major.minor.patch+android.revision' }
+$version = $Matches[1] + '.' + $Matches[2]
+$versionCode = $tauriConfig.bundle.android.versionCode
+if ($versionCode -isnot [long] -and $versionCode -isnot [int]) { throw 'Android versionCode must be an explicit integer' }
+if ($versionCode -lt 1 -or $versionCode -gt 2100000000) { throw 'Android versionCode is outside the supported range' }
+$npmVersion = (Get-Content (Join-Path $repoRoot 'package.json') -Raw | ConvertFrom-Json).version
+$cargoText = Get-Content (Join-Path $repoRoot 'src-tauri/Cargo.toml') -Raw
+if ($npmVersion -ne $packageVersion -or $cargoText -notmatch ('(?m)^version = "' + [regex]::Escape($packageVersion) + '"\r?$')) { throw 'Package, Cargo and Tauri versions must agree' }
+$tauriProperties = Join-Path $repoRoot 'src-tauri/gen/android/app/tauri.properties'
+if (-not (Test-Path -LiteralPath $tauriProperties)) { throw 'Initialize the local Tauri Android project before building' }
+[IO.File]::WriteAllText($tauriProperties, "# Generated from tauri.conf.json by build-arm64.ps1`ntauri.android.versionName=$version`ntauri.android.versionCode=$versionCode`n", [Text.UTF8Encoding]::new($false))
 if ($ReleaseCheck -and $Configuration -ne 'Release') { throw '-ReleaseCheck requires -Configuration Release' }
 $cargoProfile = if ($Configuration -eq 'Release') { 'release' } else { 'debug' }
 $gradleVariant = "Arm64$Configuration"
@@ -76,9 +90,10 @@ try {
         if ($badging -match '^application-debuggable') { throw 'Release APK unexpectedly enables debugging' }
         $expectedId = if ($ReleaseCheck) { 'com.utaisynthesizer.app.releasecheck' } else { 'com.utaisynthesizer.app' }
         if (-not ($badging -match "^package: name='$([regex]::Escape($expectedId))'")) { throw 'Unexpected Release application ID' }
+        if (-not ($badging -match "versionName='$([regex]::Escape($version))'")) { throw 'APK has an unexpected public Android version' }
+        if (-not ($badging -match "versionCode='$versionCode'")) { throw 'APK has an unexpected install versionCode' }
         Write-Host "PASS: non-debuggable Release APK, application ID $expectedId"
         if (-not $ReleaseCheck) {
-            $version = (Get-Content (Join-Path $repoRoot 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).version
             $releaseDir = Join-Path $repoRoot 'releases'
             New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
             $releaseFile = Join-Path $releaseDir "UtaiSynthesizer-$version-arm64-v8a-release.apk"

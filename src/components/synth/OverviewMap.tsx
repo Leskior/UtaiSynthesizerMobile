@@ -9,6 +9,7 @@ import { getWaveformCache, blitWaveform } from "../../lib/waveformCache";
 import { rgba, ACCENT_RGB, TRACK_RGB } from "../../lib/trackColors";
 import { drawPlayhead, CANVAS_BORDER } from "../../lib/canvasDraw";
 import "./OverviewMap.css";
+import { usePointerDrag } from "../../lib/usePointerDrag";
 
 export function OverviewMap() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -48,8 +49,8 @@ export function OverviewMap() {
     [scrollX, zoom, canvasWidth, totalTicks],
   );
 
-  const handleMouseDown = useCallback(
-    (e: React.MouseEvent) => {
+  const handlePointerDown = usePointerDrag<HTMLCanvasElement>({
+    start: (e) => {
       if (e.button !== 0) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -68,8 +69,27 @@ export function OverviewMap() {
         if (useAudioStore.getState().isPlaying) useAudioStore.getState().setSeeking(true);
       }
     },
-    [viewportRect, totalTicks, setPlayhead],
-  );
+    move: (e) => {
+      const d = dragRef.current;
+      const canvas = canvasRef.current;
+      if (!d || !canvas) return;
+      const localX = e.clientX - canvas.getBoundingClientRect().left;
+      if (d.mode === "playhead") {
+        if (useAudioStore.getState().isPlaying) useAudioStore.getState().setSeeking(true);
+        setPlayhead(Math.max(0, Math.min(totalTicks, Math.round(localX / d.viewW * totalTicks))));
+      } else {
+        const st = useAppStore.getState();
+        const max = Math.max(0, totalTicks * d.ppt - st.canvasWidth);
+        st.setScroll(Math.max(0, Math.min(max, (localX - d.offsetX) / d.viewW * totalTicks * d.ppt)), st.scrollY);
+      }
+    },
+    end: () => {
+      const d = dragRef.current;
+      dragRef.current = null;
+      setCursor(d?.mode === "viewport" ? "grab" : "pointer");
+      if (d?.mode === "playhead") useAudioStore.getState().setSeeking(false);
+    },
+  });
 
   // Hover cursor: "grab" over the window box (draggable), "pointer" elsewhere (click to seek).
   const handleMouseMove = useCallback(
@@ -84,46 +104,6 @@ export function OverviewMap() {
     },
     [viewportRect],
   );
-
-  useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      const d = dragRef.current;
-      if (!d) return;
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const localX = e.clientX - canvas.getBoundingClientRect().left;
-      if (d.mode === "playhead") {
-        // If playback was started mid-drag (Space), pin the rAF advance so it doesn't fight the drag
-        // and so mouseup reschedules from the new position.
-        if (useAudioStore.getState().isPlaying && !useAudioStore.getState().seeking) {
-          useAudioStore.getState().setSeeking(true);
-        }
-        setPlayhead(Math.max(0, Math.round((localX / d.viewW) * totalTicks)));
-      } else {
-        const newStartX = localX - d.offsetX;
-        const maxScrollX = Math.max(0, totalTicks * d.ppt - useAppStore.getState().canvasWidth);
-        const newScrollX = Math.max(0, Math.min(maxScrollX, (newStartX / d.viewW) * totalTicks * d.ppt));
-        useAppStore.getState().setScroll(newScrollX, useAppStore.getState().scrollY);
-      }
-    };
-    const onUp = () => {
-      const d = dragRef.current;
-      if (!d) return;
-      dragRef.current = null;
-      // After a viewport drag the pointer is still over the box → keep the grab cursor; a playhead
-      // seek ends outside the box → pointer. (Next real mousemove recomputes precisely anyway.)
-      setCursor(d.mode === "viewport" ? "grab" : "pointer");
-      if (d.mode === "playhead" && useAudioStore.getState().seeking) {
-        useAudioStore.getState().setSeeking(false);
-      }
-    };
-    document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", onUp);
-    return () => {
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", onUp);
-    };
-  }, [setPlayhead, totalTicks]);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -267,7 +247,7 @@ export function OverviewMap() {
       ref={canvasRef}
       className="overview-map"
       style={{ cursor }}
-      onMouseDown={handleMouseDown}
+      onPointerDown={handlePointerDown}
       onMouseMove={handleMouseMove}
     />
   );

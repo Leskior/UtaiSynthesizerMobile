@@ -72,7 +72,7 @@ pub async fn export_logs(
         serde_json::to_writer_pretty(&mut zip, &recent).map_err(|e| format!("EXPORT_WRITE_FAIL: {e}"))?;
         zip.start_file("support-info.json", options).map_err(|e| format!("EXPORT_WRITE_FAIL: {e}"))?;
         let info = serde_json::json!({
-            "app": "UtaiSynthesizer", "version": env!("CARGO_PKG_VERSION"),
+            "app": "UtaiSynthesizer", "version": crate::APP_VERSION,
             "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "pid": std::process::id(),
             "exportedAtUnixMs": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis(),
             "recentEntries": recent.len(), "formatVersion": 1,

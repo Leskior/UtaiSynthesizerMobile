@@ -9,6 +9,7 @@ import { saveTarget } from "../../lib/fileDialog";
 import { useAppStore } from "../../store/app";
 import { backendErrorMessage } from "../../lib/backendError";
 import "./LogViewer.css";
+import { copyText } from "../../lib/copyText";
 
 /** S67 readability: the log body font is user-adjustable (A- / A+), persisted. */
 const FONT_MIN = 9;
@@ -64,7 +65,7 @@ export function LogViewer({ onClose }: { onClose: () => void }) {
     const text = filtered
       .map((e) => `[${e.timestamp}] ${e.level} ${e.module}: ${e.message}`)
       .join("\n");
-    void navigator.clipboard.writeText(text).then(() => {
+    void copyText(text).then(() => {
       useAppStore.getState().showBanner(t("log.copied"), "info");
     }).catch(e => useAppStore.getState().showToast(String(e), "error"));
   };
@@ -89,7 +90,7 @@ export function LogViewer({ onClose }: { onClose: () => void }) {
 
   return (
     <aside className="log-viewer" style={style}>
-      <div className="panel-header" onMouseDown={startDrag}>
+      <div className="panel-header" onPointerDown={startDrag}>
         <span className="panel-title">{t("log.title")}</span>
         <button className="panel-close" onClick={onClose}>X</button>
       </div>

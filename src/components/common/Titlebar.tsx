@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getVersion } from "@tauri-apps/api/app";
+import { getAppVersion } from "../../lib/appVersion";
 import { open as openUrl } from "@tauri-apps/plugin-shell";
 import { useProjectStore } from "../../store/project";
 import { useAppStore } from "../../store/app";
@@ -23,16 +23,16 @@ const HELP_LINKS = {
   qq: "https://qun.qq.com/universal-share/share?ac=1&authKey=3uD5AoM8e50y00vhOYOZsa2VI341dBNfr07S2IK9wraewz0rcFHpSzONYJ9QrTP7&busi_data=eyJncm91cENvZGUiOiIxMDU4MjI3MjEyIiwidG9rZW4iOiJONGpqQ2MzM3h3N3BDMVBMRzZiSUFOU05YWnRnbHBxdTZDUElZYlZOSGN3VnhCaEc5eWludlJBYlltK3hkdlFwIiwidWluIjoiMjc2Njc2NDM1NSJ9&data=VyWCaG06iaMLBFcfEx_fjE2Tme2X7YvJsUIUjJ51zk6XymaED6Z6TEC_zOvAdm9q2MbzbYbpuO4ukQHZ1GBHLw&svctype=4&tempid=h5_group_info",
   discord: "https://discord.com/invite/p3fGh942fJ",
   score2convec: "https://github.com/yasoukyoku/Score2ConVec",
-  repo: "https://github.com/yasoukyoku/UtaiSynthesizer",
+  repo: "https://github.com/Leskior/UtaiSynthesizerMobile",
 } as const;
 
 // S169 — the User Guide is per-locale (three separate documents, not one translated page).
 // Same GitHub blob targets the website's own guide buttons point at; i18n.language is exactly
 // "zh" | "en" | "ja" (src/i18n/index.ts), en is the fallback for anything unexpected.
 const GUIDE_URLS = {
-  zh: "https://github.com/yasoukyoku/UtaiSynthesizer/blob/main/docs/user-guide.zh-CN.md",
-  en: "https://github.com/yasoukyoku/UtaiSynthesizer/blob/main/docs/user-guide.en.md",
-  ja: "https://github.com/yasoukyoku/UtaiSynthesizer/blob/main/docs/user-guide.ja.md",
+  zh: "https://github.com/Leskior/UtaiSynthesizerMobile/blob/main/docs/user-guide.zh-CN.md",
+  en: "https://github.com/Leskior/UtaiSynthesizerMobile/blob/main/docs/user-guide.en.md",
+  ja: "https://github.com/Leskior/UtaiSynthesizerMobile/blob/main/docs/user-guide.ja.md",
 } as const;
 const guideUrl = (lang: string): string =>
   lang === "zh" || lang === "ja" ? GUIDE_URLS[lang] : GUIDE_URLS.en;
@@ -54,7 +54,7 @@ export function Titlebar() {
   const [exportAudioOpen, setExportAudioOpen] = useState(false);
   const [exportScoreOpen, setExportScoreOpen] = useState(false);
   const [appVersion, setAppVersion] = useState("");
-  useEffect(() => { void getVersion().then(setAppVersion).catch(() => {}); }, []);
+  useEffect(() => { void getAppVersion().then(setAppVersion).catch(() => {}); }, []);
 
   // S169 order (user-decided): guide, homepage, Score2ConVec, QQ, Discord — the version row
   // stays the permanent first entry.

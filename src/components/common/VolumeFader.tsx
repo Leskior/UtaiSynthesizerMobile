@@ -1,5 +1,6 @@
-import { useRef, useCallback, useEffect } from "react";
+import { useRef, useCallback } from "react";
 import "./VolumeFader.css";
+import { usePointerDrag } from "../../lib/usePointerDrag";
 
 interface Props {
   value: number;
@@ -36,7 +37,6 @@ export function formatDb(v: number, min: number): string {
 
 export function VolumeFader({ value, min, max, onChange, onGestureStart, onGestureEnd, width = 48, step = 0.5, fillFrom = "left", format, tip }: Props) {
   const trackRef = useRef<HTMLDivElement>(null);
-  const dragging = useRef(false);
   // Everything the document listeners need lives in refs so calcValue/the listener effect are STABLE
   // (empty deps). If calcValue depended on `value` (a per-frame controlled prop), the listener effect
   // would tear down + re-create on every drag frame — and its cleanup would fire mid-drag.
@@ -64,48 +64,18 @@ export function VolumeFader({ value, min, max, onChange, onGestureStart, onGestu
     const r = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     const raw = minRef.current + r * (maxRef.current - minRef.current);
     // Quantize to `step`, then snap away float dust (0.1-steps yield 0.30000000000000004).
-    return Math.round((Math.round(raw / stepRef.current) * stepRef.current) * 1000) / 1000;
+    return Math.max(minRef.current, Math.min(maxRef.current, Math.round((Math.round(raw / stepRef.current) * stepRef.current) * 1000) / 1000));
   }, []);
 
-  const handleDown = useCallback(
-    (e: React.MouseEvent) => {
-      e.stopPropagation();
-      e.preventDefault();
-      // Commit any focused-field transaction first (e.g. the BPM input) so a field edit-session and
-      // this fader drag don't collapse into one undo step. preventDefault above suppresses the default
-      // focus shift, so blur explicitly.
+  const handleDown = usePointerDrag<HTMLDivElement>({
+    start: (e) => {
       (document.activeElement as HTMLElement | null)?.blur?.();
-      dragging.current = true;
-      onStartRef.current?.(); // open the undo transaction BEFORE the first value write
+      onStartRef.current?.();
       onChangeRef.current(calcValue(e.clientX));
     },
-    [calcValue],
-  );
-
-  useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      if (!dragging.current) return;
-      onChangeRef.current(calcValue(e.clientX));
-    };
-    const onUp = () => {
-      if (!dragging.current) return;
-      dragging.current = false;
-      onEndRef.current?.(); // commit the whole drag as one undo step (before-press → on-release)
-    };
-    document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", onUp);
-    return () => {
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", onUp);
-      // If the fader unmounts mid-drag (e.g. its track is deleted), still close the gesture so the
-      // undo transaction opened in handleDown can't be left open. This effect mounts ONCE (stable
-      // calcValue), so the cleanup only runs on true unmount — never mid-drag.
-      if (dragging.current) {
-        dragging.current = false;
-        onEndRef.current?.();
-      }
-    };
-  }, [calcValue]);
+    move: (e) => onChangeRef.current(calcValue(e.clientX)),
+    end: () => onEndRef.current?.(),
+  });
 
   const zeroRatio = (0 - min) / (max - min);
   // "center" (pan): fill spans zero-notch→thumb, either side; "left" (volume): min→thumb as before.
@@ -117,7 +87,18 @@ export function VolumeFader({ value, min, max, onChange, onGestureStart, onGestu
       className="vol-fader"
       ref={trackRef}
       style={{ width }}
-      onMouseDown={handleDown}
+      onPointerDown={handleDown}
+      role="slider" tabIndex={0} aria-label={tip ?? (fillFrom === "center" ? "Pan" : "Volume")}
+      aria-valuemin={min} aria-valuemax={max} aria-valuenow={value}
+      aria-valuetext={format ? format(value) : formatDb(value, min)}
+      onKeyDown={(e) => {
+        const v = e.key === "Home" ? min : e.key === "End" ? max
+          : e.key === "ArrowRight" || e.key === "ArrowUp" ? value + step
+          : e.key === "ArrowLeft" || e.key === "ArrowDown" ? value - step : undefined;
+        if (v === undefined) return;
+        e.preventDefault(); e.stopPropagation();
+        onGestureStart?.(); onChange(Math.max(min, Math.min(max, v))); onGestureEnd?.();
+      }}
       onClick={(e) => e.stopPropagation()}
       // Default dB formatter: the fader BOTTOM reads −∞ (mute — see FADER_MIN_DB); a custom `format`
       // (the pan fader) is never affected.

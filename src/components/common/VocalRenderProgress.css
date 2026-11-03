@@ -1,0 +1,20 @@
+.vocal-render-progress { position: fixed; right: max(12px,env(safe-area-inset-right)); bottom: max(12px,env(safe-area-inset-bottom)); width: min(480px,calc(100% - 96px)); display: flex; align-items: center; gap: 12px; padding: 12px; background: var(--bg-elevated); border: 1px solid var(--border-strong); border-left: 3px solid var(--accent-primary); box-shadow: var(--shadow-lg); z-index: 1100; }
+.vrp-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.vrp-heading, .vrp-status { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.vrp-heading { font-size: 12px; }
+.vrp-heading strong { flex: none; color: var(--accent-primary); }
+.vrp-track { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-secondary); }
+.vrp-heading time { margin-left: auto; font: 11px var(--font-mono); }
+.vrp-status { justify-content: space-between; font-size: 11px; color: var(--text-secondary); }
+.vrp-status > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.vrp-status > span:last-child { flex: none; font-family: var(--font-mono); }
+.vrp-meter { height: 5px; background: var(--bg-deep); position: relative; overflow: hidden; }
+.vrp-fill { height: 100%; background: var(--accent-primary); transition: width .2s ease; }
+.vrp-activity { position: absolute; inset: 0; background: repeating-linear-gradient(110deg,transparent 0 8px,color-mix(in srgb,var(--accent-primary) 25%,transparent) 8px 16px); animation: vrp-working 1s linear infinite; }
+.vrp-meter.indeterminate .vrp-fill { animation: vrp-indeterminate 1.6s ease-in-out infinite alternate; }
+.vocal-render-progress > button { flex: none; min-height: 44px; min-width: 56px; padding: 8px; background: transparent; border: 1px solid var(--border-default); color: var(--text-primary); }
+.vocal-render-progress > button:disabled { opacity: .6; }
+.app-shell[data-navigation=bottom] .vocal-render-progress { left: max(10px,env(safe-area-inset-left)); right: max(10px,env(safe-area-inset-right)); bottom: calc(var(--studio-nav) + env(safe-area-inset-bottom) + 8px); width: auto; gap: 8px; padding: 10px; }
+@keyframes vrp-working { to { background-position: 32px 0; } }
+@keyframes vrp-indeterminate { from { transform: translateX(0); } to { transform: translateX(190%); } }
+@media (prefers-reduced-motion:reduce) { .vrp-fill, .vrp-activity { animation: none !important; transition: none; } }

@@ -1,5 +1,50 @@
 {
+  "renderProgress": {
+    "title": "Vocal render",
+    "preparing": "Preparing…",
+    "loading": "Loading models…",
+    "features": "Building score features…",
+    "decode": "Synthesizing vocals…",
+    "postprocess": "Processing and joining…",
+    "saving": "Saving audio…",
+    "waveform": "Building waveform…",
+    "repair": "Range repair · pass {{current}}",
+    "chunk": "Chunk {{current}} / {{total}}",
+    "cancel": "Cancel",
+    "cancelling": "Cancelling after the current operation…",
+    "stopping": "Stopping",
+    "percent": "Pass {{percent}}%"
+  },
+  "horizontalScroll": "Horizontal scroll",
+  "androidCpu": {
+    "title": "Inference performance", "backend": "Compute backend", "threads": "Parallel threads",
+    "auto": "Automatic (XNNPACK / NNAPI / CPU)", "xnnpack": "XNNPACK / CPU", "cpu": "CPU only", "legacy": "Previous configuration (comparison)",
+    "automaticThreads": "Automatic (up to 4 threads)", "apply": "Apply", "saved": "Saved; used by the next inference",
+    "help": "CPU parallel optimization is enabled by default. Compare XNNPACK / CPU and CPU only if rendering is slow. More threads may not be faster. Apply when idle; logs include CPU time and thread diagnostics."
+  },
+  "assetDownloads": {
+    "retryTuning": "Retry automatic pitch", "tuningFailed": "Automatic pitch model failed; automatic retries stopped. Retry from Settings → models. Note synthesis is still available.",
+    "rangeCost": "Repairing notes may require several extra synthesis passes and take longer on phones. Turning this off is faster, but some notes may be silent or distorted.",
+    "aux-inference": "Singing and audio analysis models",
+    "aux-autotune": "Automatic pitch model",
+    "count": "{{done}} / {{total}} files installed",
+    "files": "File status",
+    "installed": "Installed", "missing": "Missing", "partial": "Ready to resume",
+    "download": "Downloading", "verifying": "Verifying", "paused": "Paused; downloaded data is kept"
+  },
   "mobile": {
+    "trackHeight": "Track height",    "noteHeight": "Note height",
+
+    "noteActions": "Note actions",
+    "selectAll": "Select all notes",
+    "clearSelection": "Clear selection",
+    "editLyric": "Edit lyric",
+    "duplicateNotes": "Duplicate one grid step",
+    "nudgeLeft": "Move left one step",
+    "nudgeRight": "Move right one step",
+    "nudgeUp": "Raise one semitone",
+    "nudgeDown": "Lower one semitone",
+
     "workflowHint": "Pan canvas · Pinch to zoom · Tap two ports to connect",
     "timeSignature": "Time signature", "beatsPerBar": "Beats per bar", "beatUnit": "Beat unit", "moveUp": "Move track up", "moveDown": "Move track down",
     "workspaces": "Workspaces", "arrange": "Arrange", "editor": "Edit", "library": "Library", "more": "More",
@@ -1251,6 +1296,19 @@
     "PICK_INVALID_NAME": "Invalid filename. Select the file again.",
     "PICK_NAME_REQUIRED": "The filename could not be read. Try another document provider.",
     "MODEL_CONFIG_INVALID": "The model configuration is missing or invalid. Select the ONNX and its JSON configuration together."
+  },
+  "androidUpdate": {
+    "title": "Version & Updates",
+    "automatic": "Check for updates on every launch",
+    "source": "Check stable Mobile ARM64 releases using the GitHub mirror configured below, then try direct access if it fails.",
+    "check": "Check for updates",
+    "checking": "Checking…",
+    "upToDate": "You have the latest stable version",
+    "failed": "Update check failed. Check your connection or change the GitHub access address and retry.",
+    "available": "Version {{version}} is available",
+    "body": "A new Android APK is available. Download opens the APK address in your browser; Android will ask you to confirm installation. Your project stays open.",
+    "later": "Later",
+    "download": "Download APK"
   },
   "android": {
     "inference": "Inference uses XNNPACK → NNAPI → CPU with device-dependent fallback.",

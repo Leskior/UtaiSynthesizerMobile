@@ -9,6 +9,7 @@ import { PIXELS_PER_TICK, TRACK_ADD_FOOTER } from "../../lib/constants";
 import { computeTotalTracksHeight, computeTotalTicks } from "../../lib/trackLayout";
 import "./DawView.css";
 import { useWorkspaceLayout } from "../../lib/useWorkspaceLayout";
+import { usePointerDrag } from "../../lib/usePointerDrag";
 import { WorkspaceWelcome } from "./WorkspaceWelcome";
 
 export function DawView() {
@@ -82,6 +83,22 @@ export function DawView() {
     st.setScroll(st.scrollX, Math.max(0, Math.min(maxY, st.scrollY + e.deltaY)));
   }, []);
 
+  const trackTouch = useRef({ y: 0 });
+  const startTrackTouch = usePointerDrag<HTMLDivElement>({
+    start: (e) => {
+      if (e.pointerType !== "touch" || (e.target as HTMLElement).closest("button,input,select,.vol-fader")) return false;
+      const row = (e.target as HTMLElement).closest<HTMLElement>("[data-track-id]");
+      if (row?.dataset.trackId) useAppStore.getState().setActiveTrack(row.dataset.trackId);
+      trackTouch.current.y = e.clientY;
+    },
+    move: (e) => {
+      const st = useAppStore.getState();
+      const max = Math.max(0, computeTotalTracksHeight(useProjectStore.getState().tracks, st.vZoom) + TRACK_ADD_FOOTER - st.canvasHeight);
+      st.setScroll(st.scrollX, Math.max(0, Math.min(max, st.scrollY + trackTouch.current.y - e.clientY)));
+      trackTouch.current.y = e.clientY;
+    },
+  });
+
   return (
     <div
       className="daw-view"
@@ -91,7 +108,7 @@ export function DawView() {
       <div className={`daw-grid${tracks.length === 0 ? " is-empty" : ""}`}>
         <div className="daw-corner" style={{ width: trackWidth }} />
         <TimelineRuler />
-        <div className="daw-tracklist-wrap" onWheel={handleTrackListWheel}>
+        <div className="daw-tracklist-wrap" onPointerDown={startTrackTouch} onWheel={handleTrackListWheel}>
           <TrackList width={trackWidth} />
         </div>
         <div className="daw-canvas-container" ref={canvasContainerRef}>

@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod android_inference;
 pub mod audio;
 pub mod audition;
 pub mod export_audio;
@@ -18,3 +19,4 @@ pub mod settings;
 pub mod storage;
 pub mod training;
 pub mod window;
+pub mod update;

@@ -20,6 +20,7 @@ use parking_lot::Mutex;
 use tauri::{Emitter, State};
 
 use crate::AppState;
+use crate::asset_file_state::installed;
 
 pub(crate) const HF_HOST: &str = "https://huggingface.co";
 pub(crate) const HF_MIRROR_HOST: &str = "https://hf-mirror.com";
@@ -195,6 +196,17 @@ static ASSET_DL_PACK: Mutex<Option<String>> = Mutex::new(None);
 /// The in-flight download's cancel flag (cancel_asset_pack_download flips it; cooperative,
 /// .part survives for resume).
 static ASSET_DL_CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+static ASSET_DL_PROGRESS: Mutex<Option<AssetPackProgress>> = Mutex::new(None);
+
+fn emit_progress(app: &tauri::AppHandle, progress: AssetPackProgress) {
+    *ASSET_DL_PROGRESS.lock() = Some(progress.clone());
+    let _ = app.emit("asset-pack-progress", progress);
+}
+
+fn received(models_dir: &std::path::Path, f: &AssetFile) -> u64 {
+    let dest = dest_path(models_dir, f.rel);
+    crate::asset_file_state::received(&dest, f.size)
+}
 
 struct DlGuard;
 impl Drop for DlGuard {
@@ -218,6 +230,8 @@ pub struct AssetPackStatus {
     pub total_bytes: u64,
     pub missing_bytes: u64,
     pub downloading: bool,
+    pub files: Vec<AssetFileStatus>,
+    pub progress: Option<AssetPackProgress>,
     /// S75: license id when the pack's weights carry their own terms (rendered as a badge +
     /// upstream link). None for everything we can hand out without conditions.
     pub license: Option<String>,
@@ -226,9 +240,18 @@ pub struct AssetPackStatus {
 
 #[derive(serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct AssetPackProgress {
+pub struct AssetFileStatus {
+    file: String,
+    size: u64,
+    downloaded: u64,
+    installed: bool,
+}
+
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetPackProgress {
     pack: String,
-    stage: String, // "download" | "done" | "failed" | "cancelled" (terminal event ALWAYS fires —
+    stage: String, // starting/download/verifying/file-done or terminal done/failed/cancelled
     // a remounted panel must never wedge on a phantom in-flight state, audit S64)
     file: String,
     file_index: usize,
@@ -243,12 +266,13 @@ struct AssetPackProgress {
 pub fn asset_pack_status(state: State<'_, Arc<AppState>>) -> Vec<AssetPackStatus> {
     let models_dir = state.models.models_dir();
     let active = ASSET_DL_PACK.lock().clone();
+    let snapshot = ASSET_DL_PROGRESS.lock().clone();
     PACKS
         .iter()
         .filter(|p| !p.id.starts_with("training-"))
         .map(|p| {
             let missing: Vec<&AssetFile> =
-                p.files.iter().filter(|f| !dest_path(&models_dir, f.rel).exists()).collect();
+                p.files.iter().filter(|f| !installed(&dest_path(&models_dir, f.rel))).collect();
             AssetPackStatus {
                 id: p.id.to_string(),
                 file_count: p.files.len(),
@@ -256,6 +280,12 @@ pub fn asset_pack_status(state: State<'_, Arc<AppState>>) -> Vec<AssetPackStatus
                 total_bytes: p.files.iter().map(|f| f.size).sum(),
                 missing_bytes: missing.iter().map(|f| f.size).sum(),
                 downloading: active.as_deref() == Some(p.id),
+                files: p.files.iter().map(|f| AssetFileStatus {
+                    file: f.rel.to_string(), size: f.size,
+                    downloaded: received(&models_dir, f),
+                    installed: installed(&dest_path(&models_dir, f.rel)),
+                }).collect(),
+                progress: snapshot.as_ref().filter(|v| v.pack == p.id).cloned(),
                 license: p.license.map(str::to_string),
                 upstream: p.upstream.map(str::to_string),
             }
@@ -336,7 +366,7 @@ pub async fn download_asset_pack(
     if ASSET_DL_ACTIVE.swap(true, Ordering::SeqCst) {
         return Err("ASSET_DL_BUSY".to_string());
     }
-    let _guard = DlGuard;
+    let guard = DlGuard;
     let _task = state.begin_task("asset-download"); // close-flow in-progress listing
 
     let pack = PACKS
@@ -359,7 +389,11 @@ pub async fn download_asset_pack(
 
     let total: u64 = pack.files.iter().map(|f| f.size).sum();
     let file_count = pack.files.len();
-    let mut done_before: u64 = 0;
+    let mut done_before: u64 = pack.files.iter().map(|f| received(&models_dir, f)).sum();
+    emit_progress(&app, AssetPackProgress {
+        pack: pack.id.into(), stage: "starting".into(), file: String::new(),
+        file_index: 0, file_count, downloaded: done_before, total, error: None,
+    });
 
     let result: Result<(), String> = async {
         // S68d disk preflight: refuse before the first byte, with real numbers — a
@@ -371,7 +405,7 @@ pub async fn download_asset_pack(
             let mut needed: u64 = 0;
             for f in pack.files.iter() {
                 let dest = dest_path(&models_dir, f.rel);
-                if dest.exists() {
+                if installed(&dest) {
                     continue;
                 }
                 let mut part = dest.into_os_string();
@@ -396,10 +430,11 @@ pub async fn download_asset_pack(
         }
         for (i, f) in pack.files.iter().enumerate() {
             let dest = dest_path(&models_dir, f.rel);
-            if dest.exists() {
-                done_before += f.size;
+            if installed(&dest) {
                 continue;
             }
+            // Other installed/resumable files are credited even when later in the catalog.
+            done_before = done_before.saturating_sub(received(&models_dir, f));
             let mut urls = Vec::with_capacity(3);
             if let Some(b) = &custom_base {
                 urls.push(format!("{b}/{REPO_PATH}/{}", f.rel));
@@ -419,21 +454,19 @@ pub async fn download_asset_pack(
             let app_emit = app.clone();
             let pack_id = pack.id.to_string();
             let rel = f.rel.to_string();
-            // Throttle: 2MB advance or file completion (the pyenv pattern) — per-chunk emits on a
-            // 3.6GB pack would flood the IPC + React setState path (audit S64).
-            let mut last_emitted: u64 = 0;
+            // Throttle by time so slow transfers still visibly advance without flooding IPC.
+            let mut last_emitted = std::time::Instant::now() - std::time::Duration::from_secs(1);
             crate::download::download(&client, &req, &cancel, move |done, _| {
-                let abs = done_before + done;
+                let abs = (done_before + done.min(f.size)).min(total);
                 let complete = done >= f.size;
-                if abs.saturating_sub(last_emitted) < 2_000_000 && !complete && abs != 0 {
+                if last_emitted.elapsed() < std::time::Duration::from_millis(250) && !complete && done != 0 {
                     return;
                 }
-                last_emitted = abs;
-                let _ = app_emit.emit(
-                    "asset-pack-progress",
+                last_emitted = std::time::Instant::now();
+                emit_progress(&app_emit,
                     AssetPackProgress {
                         pack: pack_id.clone(),
-                        stage: "download".into(),
+                        stage: if complete { "verifying" } else { "download" }.into(),
                         file: rel.clone(),
                         file_index: i,
                         file_count,
@@ -450,6 +483,10 @@ pub async fn download_asset_pack(
                 if msg.contains("CANCELLED") { msg } else { format!("ASSET_DL_FAILED: {msg}") }
             })?;
             done_before += f.size;
+            emit_progress(&app, AssetPackProgress {
+                pack: pack.id.into(), stage: "file-done".into(), file: f.rel.into(),
+                file_index: i, file_count, downloaded: done_before, total, error: None,
+            });
         }
         Ok(())
     }
@@ -463,15 +500,16 @@ pub async fn download_asset_pack(
         Err(e) if e.contains("CANCELLED") => ("cancelled", None),
         Err(e) => ("failed", Some(e.clone())),
     };
-    let _ = app.emit(
-        "asset-pack-progress",
+    // Release before notification: a terminal event's status query must see idle.
+    drop(guard);
+    emit_progress(&app,
         AssetPackProgress {
             pack: pack.id.to_string(),
             stage: stage.into(),
             file: String::new(),
             file_index: file_count,
             file_count,
-            downloaded: done_before,
+            downloaded: pack.files.iter().map(|f| received(&models_dir, f)).sum(),
             total,
             error,
         },

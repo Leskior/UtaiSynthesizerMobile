@@ -327,8 +327,7 @@ export function VocalSidebar({ trackId, segmentId, notes, selectedIds, trackTran
         </div>
         {/* S60-2 音域扩展: shift into the singer's tested comfort zone, Signalsmith inverse back.
             S60c/S62c: shown ONLY when the track's SELECTED SPEAKER carries a usable tested
-            vocal_range record — an untested model/speaker's toggle is a confusing no-op
-            (§user, twice). Default OFF (S62c user decision — recolor tradeoff is opt-in). */}
+            vocal_range record. Current project semantics: enabled unless explicitly false. */}
         {voiceHasRangeRecord(selectedVoice, vocalTrackSpeakerId(vocalParams)) && (<>
         <div title={t("vocalEditor.sidebar.rangeExtendTip")}>
           <ToggleRow
@@ -336,6 +335,7 @@ export function VocalSidebar({ trackId, segmentId, notes, selectedIds, trackTran
             checked={vocalParams.rangeExtend !== false}
             onChange={(c) => setVocalParams(trackId, { rangeExtend: c })}
           />
+          {vocalParams.rangeExtend !== false && <p className="settings-note">{t("assetDownloads.rangeCost")}</p>}
         </div>
         {/* S82 κ — formant-follow of the shift-back inverse. Stored in BOTH backend option bags
             (one per-track knob; switching backend must not change the formant policy). Hidden

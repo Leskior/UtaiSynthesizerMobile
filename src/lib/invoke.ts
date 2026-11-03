@@ -3,7 +3,7 @@ import { activityLogsEnabled, flushFrontendLogs, operationId, recordActivity } f
 export { convertFileSrc } from "@tauri-apps/api/core";
 
 // Polling, cache probes and byte transport must not drown out actual user operations.
-const quiet = /^(get_|list_|path_exists$|validate_lyrics$|log_message$|log_frontend_events$|export_audio_pcm_chunk|plugin:)/;
+const quiet = /^(get_|list_|asset_pack_status$|path_exists$|validate_lyrics$|log_message$|log_frontend_events$|export_audio_pcm_chunk|plugin:)/;
 
 /** One production boundary for task start/result/duration. Arguments/results stay bounded. */
 export async function invoke<T>(cmd: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {

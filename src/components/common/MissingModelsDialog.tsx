@@ -31,7 +31,7 @@ export function MissingModelsDialog() {
 
   // Fresh conversion state for the rows (the store may never have fetched this session).
   useEffect(() => {
-    if (items) void fetchInstalled();
+    if (items) { setAuxStarted(false); void fetchInstalled(); }
   }, [items, fetchInstalled]);
 
   useEffect(() => {
@@ -102,11 +102,13 @@ export function MissingModelsDialog() {
                     className="mm-btn"
                     onClick={() => {
                       setAuxStarted(true);
+                      if (!useAppStore.getState().settingsOpen) useAppStore.getState().toggleSettings();
+                      close();
                       void invoke("download_asset_pack", {
                         id: packId,
                         hfBase: hfBaseForMirror(mirror),
-                      }).catch(() => {
-                        /* busy/cancel/fail surface in Settings → Model Assets */
+                      }).catch((e) => {
+                        useAppStore.getState().showToast(backendErrorMessage(e) ?? String(e), "error");
                       });
                     }}
                   >

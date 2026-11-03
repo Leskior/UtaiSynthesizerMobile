@@ -1,5 +1,7 @@
 # Android arm64-v8a 构建与验证
 
+0.12.4.1 的下载状态、CPU 策略与反馈日志结论见 [性能记录](../../docs/ANDROID_PERFORMANCE_2026-11-03.md)。`OrtThreadProbe.java` 对真实 SoVITS 图比较旧线程策略、并行策略和纯 CPU；`AutoTuneProbe.java` 对实际模型运行仓库 7 组 θ 对拍并复现 XNNPACK 负例。均用同版本 `onnxruntime-android` AAR 的 classes.jar/JNI，通过 javac → d8 → app_process 运行，不安装应用。模拟器原生 x86 探针结果不等于手机 ARM64 性能。
+
 本 fork 只维护 Android 产品。主目标 `arm64-v8a`；Android x86_64 在 ARM64 验收完成后清理，开发机的 Windows x86_64 工具不在清理范围。
 
 脚本适用于现有 Windows / MSYS2 工作区，依赖 `_tools/env_android.ps1`、Android SDK/NDK 27、JDK 17、GNU Rust、Gradle 8.14.3、缓存的 FFmpeg/LAME/Ogg/Vorbis/Opus 源码压缩包。尚不是任意新机器的一键安装器。
@@ -7,6 +9,8 @@
 ## 构建
 
 正式签名 Release：`./scripts/android/build-arm64.ps1 -Configuration Release`。签名保管、备份、并行测试包和 Debug 切换说明见 [Release 文档](../../docs/ANDROID_RELEASE.md)。下面的默认命令仍构建 Debug，历史 Debug 验收记录予以保留。
+
+0.12.4.1 增加比例自适应图标与启动更新检查，Android 版本号由构建脚本同步。独立 Rust 更新测试：`cargo test --manifest-path scripts/android/update-check-tests/Cargo.toml`；原生图标遮罩验证脚本为 `verify-icon-masks.ps1`，参数与结果见 [图标修复记录](../../docs/ANDROID_ICON_AND_UPDATE_2026-11-03.md)。
 
 仓库根目录运行：
 

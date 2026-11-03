@@ -151,9 +151,13 @@ fn process_commit_mb() -> u64 {
         }
     }
 }
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "android")))]
 fn process_commit_mb() -> u64 {
     0
+}
+#[cfg(target_os = "android")]
+fn process_commit_mb() -> u64 {
+    super::android_cpu::memory_kb(&std::fs::read_to_string("/proc/self/status").unwrap_or_default(), "VmRSS:") / 1024
 }
 
 /// System-wide memory snapshot via GlobalMemoryStatusEx: (total physical MB, available
@@ -189,9 +193,14 @@ pub(crate) fn system_memory_mb() -> (u64, u64) {
         }
     }
 }
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "android")))]
 pub(crate) fn system_memory_mb() -> (u64, u64) {
     (0, 0)
+}
+#[cfg(target_os = "android")]
+pub(crate) fn system_memory_mb() -> (u64, u64) {
+    let text = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    (super::android_cpu::memory_kb(&text, "MemTotal:") / 1024, super::android_cpu::memory_kb(&text, "MemAvailable:") / 1024)
 }
 
 /// gpu::vram_stamp with an explicit placeholder — forensic format strings must never
@@ -215,6 +224,9 @@ fn vram_or_na() -> String {
 /// per-chunk work these lines annotate).
 pub fn memory_stamp() -> String {
     let (_, avail) = system_memory_mb();
+    #[cfg(target_os = "android")]
+    return format!("rss={} MB, physical available={} MB", process_commit_mb(), avail);
+    #[cfg(not(target_os = "android"))]
     format!("commit={} MB, sys avail={} MB; {}", process_commit_mb(), avail, vram_or_na())
 }
 
@@ -570,6 +582,22 @@ impl OnnxEngine {
         device_override: DeviceConfig,
     ) -> Result<String> {
         self.load_model_opts(path, mem_pattern, Some(device_override))
+    }
+
+    /// Register a real, reloadable handle without creating an ORT session. Score synthesis
+    /// already supplies pitch/features, so its audio extractors are usually never called.
+    /// If second encoding needs ContentVec, run() loads it with the normal device/cache rules.
+    pub fn defer_model(&self, path: &Path, device_override: Option<DeviceConfig>) -> Result<String> {
+        if !path.is_file() {
+            return Err(UtaiError::Inference(format!("Model file not found: {}", path.display())));
+        }
+        let device = device_override.clone().unwrap_or_else(|| self.device());
+        let key = Self::make_key(path, &device, self.auto_gpu());
+        self.paths.write().entry(key.clone()).or_insert_with(|| LoadSpec {
+            path: path.to_path_buf(), mem_pattern: false, device: device_override,
+        });
+        tracing::debug!("Deferred audio extractor: {}", path.display());
+        Ok(key)
     }
 
     fn load_model_opts(
@@ -1011,6 +1039,8 @@ impl OnnxEngine {
         #[cfg(not(debug_assertions))]
         let simulate_cuda_fail = false;
 
+        #[cfg(target_os = "android")]
+        let cpu_probe = super::android_cpu::CpuProbe::start();
         let run_outcome: Result<Vec<OutputTensor>> = (|| {
             if simulate_cuda_fail {
                 return Err(UtaiError::Inference(
@@ -1039,6 +1069,8 @@ impl OnnxEngine {
             }
             Ok(result)
         })();
+        #[cfg(target_os = "android")]
+        cpu_probe.finish(&loaded.path);
 
         let result = match run_outcome {
             Ok(result) => result,
@@ -1330,7 +1362,10 @@ fn android_ep_mode() -> String {
     let requested = std::env::var("UTAI_ANDROID_EP").ok()
         .filter(|v| !v.trim().is_empty())
         .or_else(|| std::fs::read_to_string("/data/share/utai-data/ep_mode.txt").ok())
-        .unwrap_or_else(|| "auto".to_string()).trim().to_ascii_lowercase();
+        .unwrap_or_else(|| {
+            let mode = super::android_runtime::snapshot().mode;
+            if mode == "legacy" { "auto".into() } else { mode }
+        }).trim().to_ascii_lowercase();
     let effective = super::android_policy::effective_mode(&requested, std::env::consts::ARCH, abi);
     if effective != requested {
         static LOGGED: std::sync::Once = std::sync::Once::new();
@@ -1382,10 +1417,13 @@ fn android_ep_chain() -> Vec<ort::ep::ExecutionProviderDispatch> {
 
     let mut chain: Vec<ort::ep::ExecutionProviderDispatch> = Vec::new();
     if want_xnn {
-        // XNNPACK runs its own intra-op pool; leave the size at its default (one
-        // thread per core) and let `UTAI_ORT_INTRA_THREADS` tune the ORT pool if the
-        // two start fighting — measured via the selftest RTF, not guessed.
-        chain.push(ort::ep::XNNPACK::default().build());
+        // ORT 1.24.3 defaults both option sizes to zero. XNNPACK copies that zero,
+        // then only creates a pthread pool when size > 1: default is NOT one per core.
+        let mut xnn = ort::ep::XNNPACK::default();
+        if let Some(threads) = super::android_runtime::thread_count().and_then(std::num::NonZeroUsize::new) {
+            xnn = xnn.with_intra_op_num_threads(threads);
+        }
+        chain.push(xnn.build());
     }
     if want_nnapi {
         // disable_cpu: NNAPI's own CPU fallback is slower than MLAS, so unsupported
@@ -1398,9 +1436,13 @@ fn android_ep_chain() -> Vec<ort::ep::ExecutionProviderDispatch> {
 
 /// The provider chain for a CPU-class session. Android gets the accelerator chain
 /// above; every other target keeps the exact single-CPU registration it shipped with.
-fn cpu_ep_dispatch() -> Vec<ort::ep::ExecutionProviderDispatch> {
+fn cpu_ep_dispatch(_path: &Path) -> Vec<ort::ep::ExecutionProviderDispatch> {
     #[cfg(target_os = "android")]
     {
+        if super::android_policy::requires_cpu_only(_path) {
+            tracing::info!("[ep] autotune_a1: CPU only; bypassing XNNPACK dynamic Reshape incompatibility");
+            return vec![ort::ep::CPU::default().build()];
+        }
         android_ep_chain()
     }
     #[cfg(not(target_os = "android"))]
@@ -1434,6 +1476,17 @@ fn base_builder(mem_pattern: bool) -> Result<ort::session::builder::SessionBuild
         .map_err(|e| UtaiError::Inference(format!("Session builder: {}", e)))?
         .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
         .map_err(|e| UtaiError::Inference(format!("Optimization: {}", e)))?;
+    #[cfg(target_os = "android")]
+    let builder = if let Some(threads) = super::android_runtime::thread_count() {
+        // Keep CPU fallback parallel: much of SoVITS/RVC does not run on XNNPACK.
+        // Disabling spin prevents idle ORT workers competing with XNNPACK's pool.
+        tracing::info!("[cpu-config] ORT intra={} XNNPACK intra={} spinning=false allowed_parallelism={:?} chain={}", threads, threads, std::thread::available_parallelism(), ep_chain_label());
+        builder.with_intra_threads(threads).and_then(|b| b.with_intra_op_spinning(false))
+            .map_err(|e| UtaiError::Inference(format!("Android CPU threading: {e}")))?
+    } else {
+        tracing::info!("[cpu-config] legacy threading defaults; chain={}", ep_chain_label());
+        builder
+    };
     let builder = ort_determinism(builder)?;
     if !mem_pattern {
         // Dynamic-shape models (voice: T varies per chunk / per song) make ORT's memory-pattern
@@ -1530,7 +1583,7 @@ fn build_session(
             // (no `.error_on_failure()`), so a device that cannot provide either one still
             // runs on MLAS exactly as before this patch.
             builder = builder
-                .with_execution_providers(cpu_ep_dispatch())
+                .with_execution_providers(cpu_ep_dispatch(path))
                 .map_err(|e| UtaiError::Inference(format!("CPU EP: {}", e)))?;
             tracing::info!("ONNX device=CPU (chain: {})", ep_chain_label());
             "CPU".to_string()
@@ -1781,10 +1834,10 @@ fn build_session_auto(path: &Path, mem_pattern: bool, auto_gpu: Option<u32>) -> 
     }
 
     // [utai-android-ep-chain] Auto's last tier. On Android this is not "plain CPU" any
-    // more: `cpu_ep_dispatch()` puts XNNPACK and NNAPI in front of MLAS, so Auto lands on
+    // more: `cpu_ep_dispatch(path)` puts XNNPACK and NNAPI in front of MLAS, so Auto lands on
     // the accelerated chain when no GPU EP exists (which is always, on Android).
     let builder = base_builder(mem_pattern)?
-        .with_execution_providers(cpu_ep_dispatch())
+        .with_execution_providers(cpu_ep_dispatch(path))
         .map_err(|e| UtaiError::Inference(format!("CPU EP: {}", e)))?;
     let session = commit(builder, path)?;
     tracing::info!("ONNX device=Auto → using CPU (chain: {})", ep_chain_label());

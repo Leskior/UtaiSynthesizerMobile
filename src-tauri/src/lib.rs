@@ -4,6 +4,10 @@
 #![recursion_limit = "256"]
 
 pub mod audio;
+pub mod app_update;
+mod version_format;
+pub const APP_VERSION: &str = env!("UTAI_APP_VERSION");
+mod asset_file_state;
 pub mod android_files;
 pub mod commands;
 pub mod crashlog;
@@ -1512,7 +1516,7 @@ pub fn run() {
         let _ = writeln!(
             file_appender,
             "\n======================== process start: UtaiSynthesizer {} (pid {}) ========================",
-            env!("CARGO_PKG_VERSION"),
+            APP_VERSION,
             std::process::id()
         );
     }
@@ -1571,7 +1575,7 @@ pub fn run() {
     );
     tracing::info!(
         "UtaiSynthesizer {} starting (pid {}) — logs: {} (timestamps local, UTC{})",
-        env!("CARGO_PKG_VERSION"),
+        APP_VERSION,
         std::process::id(),
         log_dir.display(),
         offset_label
@@ -1782,6 +1786,7 @@ pub fn run() {
             }
             let state = Arc::new(AppState::new(app_dir_early, cache_dir, models_dir, Arc::clone(&log_buffer)));
             commands::settings::load_and_apply_config(&state);
+            crate::inference::android_runtime::initialize(&state.app_dir);
             // Idle-release sweeper: free GPU sessions (+ the resident ORT CUDA arena) after a stretch of
             // no inference, so VRAM returns to the driver once the user stops working. A new run reloads
             // on demand (reload-on-miss). An in-flight separation keeps refreshing last_activity per chunk,
@@ -1969,6 +1974,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::update::check_android_update,
             commands::inference::run_rvc,
             commands::inference::run_sovits,
             commands::inference::render_vocal_segment,
@@ -2036,6 +2042,8 @@ pub fn run() {
             commands::logs::get_log_file_path,
             commands::logs::export_logs,
             commands::settings::get_hardware_info,
+            commands::android_inference::get_android_inference_config,
+            commands::android_inference::set_android_inference_config,
             commands::settings::get_data_dir_issue,
             commands::settings::get_config_issue,
             commands::settings::fetch_mirror_list,

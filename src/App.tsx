@@ -14,6 +14,7 @@ import { LogViewer } from "./components/common/LogViewer";
 import { Settings } from "./components/common/Settings";
 import { ToastContainer } from "./components/common/Toast";
 import { HistoryBanner } from "./components/common/HistoryBanner";
+import { VocalRenderProgress } from "./components/common/VocalRenderProgress";
 import { ConfirmDialog } from "./components/common/ConfirmDialog";
 import { MissingModelsDialog } from "./components/common/MissingModelsDialog";
 import { RenderLinkWatcher } from "./components/workflow/RenderLinkWatcher";
@@ -24,6 +25,7 @@ import "./App.css";
 import { useWorkspaceLayout } from "./lib/useWorkspaceLayout";
 import { WorkspaceNavigation } from "./components/synth/WorkspaceNavigation";
 import "./styles/adaptive.css";
+import { runAppUpdateCheck } from "./lib/appUpdate";
 
 export function App() {
   const layout = useWorkspaceLayout();
@@ -31,6 +33,13 @@ export function App() {
 
   // Install the undo/redo auto-capture subscription (cleanup unsubscribes — HMR-safe).
   useEffect(() => installHistory(), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    // Start after initial rendering; a resume from background is not a new launch.
+    const timer = setTimeout(() => { void runAppUpdateCheck(true, controller.signal); }, 6500);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, []);
 
   // Autosave the document (debounced) for crash recovery — cleanup unsubscribes (HMR-safe).
   useEffect(() => installAutosave(), []);
@@ -209,6 +218,7 @@ export function App() {
       <WorkspaceNavigation />
       <ToastContainer />
       <HistoryBanner />
+      <VocalRenderProgress />
       <ConfirmDialog />
       <MissingModelsDialog />
       <RenderLinkWatcher />

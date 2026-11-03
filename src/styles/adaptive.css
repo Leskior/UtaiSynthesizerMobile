@@ -313,3 +313,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-primary)
   .app-shell[data-layout=phone] .position-display { min-width: 48px; font-size: 10px; }
   .app-shell[data-layout=phone] .vocal-editor-header { gap: 6px; }
 }
+
+/* Custom gestures must not turn into WebView page scrolling or text selection. */
+.daw-tracklist-wrap, .panel-resize { touch-action: none; }
+@media (pointer: coarse) { .vol-fader, .ui-scrubber { min-height: 28px; } }

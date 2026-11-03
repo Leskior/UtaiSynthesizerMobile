@@ -1394,6 +1394,7 @@ pub fn render_score_sovits(
     // which is what all 19 existing call sites pass. See `DonorCtx`.
     donor: Option<DonorCtx<'_>>,
 ) -> Result<SynthesisResult> {
+    super::render_progress::report("features", 0.0, 0, 0);
     let mut arr = build_arrays_daw(score, dicts, shaping.articulation_timing())?;
     // S60-2 音域扩展: the model RENDERS at transpose+range_shift (inside its comfort zone);
     // apply_range_inverse below shifts the audio back. range_shift=0 ⇒ byte-identical to before.
@@ -1475,11 +1476,13 @@ pub fn render_score_sovits(
             cv_cursor += chunk.t; // ⚠ must advance even when skipped: note_hz slices are absolute
             skipped += 1;
             progress(p_vits * (ci + 1) as f32 / n_chunks as f32);
+            super::render_progress::report("features", 0.98 * (ci + 1) as f32 / n_chunks as f32, ci + 1, n_chunks);
             continue;
         }
         if cancel() {
             return Err(UtaiError::Inference("CANCELLED".into()));
         }
+        super::render_progress::report("features", 0.98 * ci as f32 / n_chunks as f32, ci + 1, n_chunks);
         // S84 E 刀: vowel-clarity oversampling (off / no qualifying nucleus = the plain call).
         let t0 = std::time::Instant::now();
         let cv = if shaping.vowel_clarity {
@@ -1491,6 +1494,7 @@ pub fn render_score_sovits(
             run_score2cv(m.engine, score2cv_session, chunk, dim, cv_speaker_id, chunk.lang_id)?
         };
         t_s2cv += t0.elapsed().as_secs_f64();
+        super::render_progress::report("decode", 0.98 * (ci as f32 + 0.02) / n_chunks as f32, ci + 1, n_chunks);
         // ⛔ S147 B2 的铺零公式(跳过分支)用 `chunk.t` 算样本数,而真正决定长度的是
         // `sovits_grid_len(cv.nrows(), …)`。两者相等是**读出来的**(clarity_resample 把过采样
         // 的 cv 重采样回 chunk.phone_dur),不是被守卫的 —— 一旦谁改了那个重采样契约,
@@ -1576,7 +1580,9 @@ pub fn render_score_sovits(
         audio.extend_from_slice(&wav);
         cv_cursor += chunk.t;
         progress((ci + 1) as f32 / n_chunks as f32);
+        super::render_progress::report("postprocess", 0.98 * (ci + 1) as f32 / n_chunks as f32, ci + 1, n_chunks);
     }
+    super::render_progress::report("postprocess", 0.98, n_chunks, n_chunks);
     // Post-decode (§M-defer order 响度增益 → 共振腔 → 归一化): a vol_embedding model already got loudness in
     // net_g above, so gain it here ONLY when there's no vol port (4.0); formant warps both. Then normalize.
     if !m.vol_embedding {
@@ -1634,6 +1640,7 @@ pub fn render_score_sovits(
         (wall - t_s2cv - t_decode - t_inverse).max(0.0),
         chunks.len(),
     );
+    super::render_progress::report("postprocess", 1.0, n_chunks, n_chunks);
     Ok(SynthesisResult { audio, sample_rate: m.sample_rate, pre_norm_peak: Some(pre_norm_peak) })
 }
 
@@ -1703,6 +1710,7 @@ pub fn render_score_rvc(
     // which is what all 19 existing call sites pass. See `DonorCtx`.
     donor: Option<DonorCtx<'_>>,
 ) -> Result<SynthesisResult> {
+    super::render_progress::report("features", 0.0, 0, 0);
     let mut arr = build_arrays_daw(score, dicts, shaping.articulation_timing())?;
     // S60-2 音域扩展 — same recipe as the SoVITS render: sing at transpose+range_shift, shift back below.
     let transpose_eff = transpose + range_shift;
@@ -1780,11 +1788,13 @@ pub fn render_score_rvc(
             cv_cursor += chunk.t; // ⚠ 必须照样前进:note_hz / idx_weights 的切片是绝对下标
             skipped += 1;
             progress((ci + 1) as f32 / n_chunks as f32);
+            super::render_progress::report("features", 0.98 * (ci + 1) as f32 / n_chunks as f32, ci + 1, n_chunks);
             continue;
         }
         if cancel() {
             return Err(UtaiError::Inference("CANCELLED".into()));
         }
+        super::render_progress::report("features", 0.98 * ci as f32 / n_chunks as f32, ci + 1, n_chunks);
         // S84 E 刀: vowel-clarity oversampling (off / no qualifying nucleus = the plain call).
         let t0 = std::time::Instant::now();
         let cv = if shaping.vowel_clarity {
@@ -1796,6 +1806,7 @@ pub fn render_score_rvc(
             run_score2cv(m.engine, score2cv_session, chunk, dim, cv_speaker_id, chunk.lang_id)?
         };
         t_s2cv += t0.elapsed().as_secs_f64();
+        super::render_progress::report("decode", 0.98 * (ci as f32 + 0.02) / n_chunks as f32, ci + 1, n_chunks);
         let note_hz = &note_hz_full[cv_cursor..(cv_cursor + chunk.t).min(note_hz_full.len())];
         let (cv_p, pitch, pitchf, real_t) = rvc_feed_100(cv, note_hz, m.min_frames);
         // chunk 权重切片(min_frames pad 出的行由 vc_decode 的 unwrap_or(1.0) 兜=不加权)。
@@ -1864,7 +1875,9 @@ pub fn render_score_rvc(
         audio.extend_from_slice(&wav);
         cv_cursor += chunk.t;
         progress((ci + 1) as f32 / n_chunks as f32);
+        super::render_progress::report("postprocess", 0.98 * (ci + 1) as f32 / n_chunks as f32, ci + 1, n_chunks);
     }
+    super::render_progress::report("postprocess", 0.98, n_chunks, n_chunks);
     // ⛔⛔ S159b —— **整条缓冲的长度必须与「每个 chunk 都渲」时一模一样**,而且要在**循环刚结束**
     // 处量(`apply_formant_env` 之后再量会把它自己的长度变化算进来 = 假警报)。
     // `len!=` 只看**真渲出来的** chunk,铺零那一侧它一个字都看不见 —— 而铺零正是这一刀新加的那条路。
@@ -1939,6 +1952,7 @@ pub fn render_score_rvc(
         (wall - t_s2cv - t_decode - t_inverse).max(0.0),
         chunks.len(),
     );
+    super::render_progress::report("postprocess", 1.0, n_chunks, n_chunks);
     Ok(SynthesisResult { audio, sample_rate: m.sample_rate, pre_norm_peak: Some(pre_norm_peak) })
 }
 

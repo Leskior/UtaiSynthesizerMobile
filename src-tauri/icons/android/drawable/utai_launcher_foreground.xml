@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Keep the original circular artwork inside Android's adaptive-icon safe zone. -->
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-  <item android:width="72dp" android:height="72dp" android:gravity="center"
-    android:drawable="@mipmap/ic_launcher_foreground" />
-</layer-list>
+<!-- Proportional 21/108 inset: the artwork stays in the 66/108 safe area at any icon size.
+     Fixed dp layer dimensions do not scale with launcher/installer drawable bounds. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+  android:drawable="@mipmap/ic_launcher_foreground"
+  android:inset="19.444444%" />

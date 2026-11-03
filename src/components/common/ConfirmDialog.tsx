@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAppStore } from "../../store/app";
 import i18n from "../../i18n";
 import "./ConfirmDialog.css";
+import { copyText } from "../../lib/copyText";
 
 /**
  * App-styled modal confirm dialog — replaces the native `ask()` popup (which looked out of place). Driven
@@ -127,7 +128,7 @@ export function ConfirmDialog() {
           {confirm.scrollable && (
             <button
               className="confirm-btn"
-              onClick={() => { void navigator.clipboard.writeText(confirm.body); }}
+              onClick={() => { void copyText(confirm.body).catch(e => useAppStore.getState().showToast(String(e), "error")); }}
             >
               {i18n.t("common.copy")}
             </button>

@@ -1,6 +1,10 @@
-# Android 当前交接（2026-11-02）
+# Android 当前交接（2026-11-03）
+
+0.12.4.1 发布内容：图标安全区、启动更新检查、下载状态、推理修复和触摸审计，并新增 [人声渲染进度](ANDROID_RENDER_PROGRESS.md)。正式包 versionCode 12007，SHA-256 `9acd477fc2b5b7c6510128b87419603d999140ab7fcfe9d5dc7b2927e492ce53`，见 [版本说明](releases/v0.12.4.1.md) 与 [Release 记录](ANDROID_RELEASE.md)。以下旧包测试保留原版本、散列与设备身份。
 
 ## 产品决策
+
+本轮下载进度、逐文件状态、慢速日志分析、XNNPACK 线程配置和自动音高错误复现见 [性能与下载记录](ANDROID_PERFORMANCE_2026-11-03.md)。此前未发布的 0.12.5 为历史验证检查点；当前统一为 0.12.4.1，构建与真机交互结果见 [触摸审计](ANDROID_TOUCH_AUDIT_2026-11-03.md)。原生 ARM64 手机四轮短谱 RVC、CPU 遥测及 WAV/日志导出已实测，见 [真机渲染记录](ANDROID_PHONE_PERFORMANCE_2026-11-03.md)；没有旧版同机对照，整曲提速仍未量化。
 
 本 fork **只开发 Android**，不维护桌面产品兼容。主目标 `arm64-v8a`；Android x86_64 产物待 ARM64 完成验收后清理，Windows 工具链继续用于交叉编译。
 
@@ -70,10 +74,13 @@
 
 本轮结束已移除诊断标记及强制 EP 模式，恢复正常启动。接下来优先验收授权撤销/只读/删除、模型多选配套 UI、社区目录导出、乐谱与播放；再验证其它推理模式、六架构分离、GAME、长工程内存、触控、后台/锁屏和真机性能。完整表见 [功能核对](ANDROID_PORT_AUDIT.md)。
 
-应用宝底层为 x86_64 Android 13，但用户旧包的同进程证据已证明 Houdini 可执行 ARM64。可继续作为功能测试环境，无需仅因其 ABI 另装模拟器；原生手机性能及硬件加速结论仍需真机。
+应用宝底层为 x86_64 Android 13，但用户旧包的同进程证据已证明 Houdini 可执行 ARM64。可继续作为功能测试环境，无需仅因其 ABI 另装模拟器；本轮另完成一部原生 ARM64 手机的短谱 RVC 测速，不能将两种环境的性能混用。
 
 ## 先读与历史材料
 
 [构建说明](../scripts/android/README.md) · [Android 用户指南](user-guide.zh-CN.md) · [功能核对](ANDROID_PORT_AUDIT.md)。
 
 `ANDROID_PORT_HANDOFF_2026-11-02_1815.md` 和旧 devlog 仅供追溯，当前决策以本文为准。每份后续设备记录应注明执行者、ABI、APK hash、输入、日志与真实输出。
+
+
+本轮触摸遗漏修复与验证范围见 [Android 触摸审计](ANDROID_TOUCH_AUDIT_2026-11-03.md)。版本规则见 [更新说明](ANDROID_UPDATES.md)。

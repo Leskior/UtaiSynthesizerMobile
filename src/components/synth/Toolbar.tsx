@@ -37,6 +37,7 @@ export function Toolbar() {
   const { tempo, setTempo, playheadTick, setPlayhead, timeSignature, setTimeSignature } =
     useProjectStore();
   const timeAxis = useTimeAxis();
+  const vZoom = useAppStore(s => s.vZoom);
   const { isPlaying, setPlaying, seeking, scheduleVersion, preparing } = useAudioStore();
   const { selectedSegment, clearSelection, snapSegments, snapPlayhead, toggleSnapSegments, toggleSnapPlayhead, workflowSegmentId } = useAppStore();
   const { deleteSegments } = useProjectStore();
@@ -515,6 +516,7 @@ export function Toolbar() {
       <div className="sheet-tabs"><button className={timelineTool === "navigate" ? "active" : ""} onClick={() => setTimelineTool("navigate")}><Icon name="hand" size={16} /> {t("mobile.browse")}</button><button className={timelineTool === "edit" ? "active" : ""} onClick={() => setTimelineTool("edit")}><Icon name="select" size={16} /> {t("mobile.editMode")}</button></div>
       <p className="settings-note">{t(timelineTool === "navigate" ? "mobile.browseHint" : "mobile.editHint")}</p>
       <label className="sheet-meter">{t("mobile.timeSignature")}<select aria-label={t("mobile.beatsPerBar")} value={timeSignature[0]} onChange={e => setTimeSignature(Number(e.target.value), timeSignature[1])}>{TS_NUM_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select><span>/</span><select aria-label={t("mobile.beatUnit")} value={timeSignature[1]} onChange={e => setTimeSignature(timeSignature[0], Number(e.target.value))}>{TS_DEN_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
+      <label className="sheet-meter">{t("mobile.trackHeight")}<input type="range" min="0.5" max="3" step="0.1" value={vZoom} onChange={e => useAppStore.getState().setVZoom(Number(e.target.value))} /></label>
       <div className="sheet-menu-items">
         <button disabled={!selectedSegment} onClick={() => { if (selectedSegment) openSegmentEditor(selectedSegment.trackId, selectedSegment.segmentId); setToolsOpen(false); }}><span>{t("mobile.openEditor")}</span><Icon name="editor" /></button>
         <button onClick={() => { setToolsOpen(false); setInspectorOpen(true); }}><span>{t("mobile.trackSettings")}</span><Icon name="settings" /></button>

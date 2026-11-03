@@ -130,6 +130,8 @@ bin/
 
 # machine-local runtime config (device preference / data dir / cuda mem limit)
 /config.json
+/android-inference.json
+/android-inference.json.tmp
 
 # S76 batch 4: training-project listing cache (sizes + last-known names). Machine-local and
 # rebuildable, and it sits beside config.json rather than in <data>/training on purpose —

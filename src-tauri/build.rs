@@ -1,4 +1,12 @@
+#[path = "src/version_format.rs"]
+mod version_format;
+
 fn main() {
+    let package = std::env::var("CARGO_PKG_VERSION").unwrap();
+    let display = version_format::display_version(&package)
+        .expect("App version must be upstream major.minor.patch+android.revision");
+    println!("cargo:rustc-env=UTAI_APP_VERSION={display}");
+    println!("cargo:rerun-if-changed=src/version_format.rs");
     embed_utai_train();
     embed_dictionaries();
     tauri_build::build()

@@ -1,5 +1,8 @@
 // Release policy lives outside the generated Android checkout.
 extensions.configure<com.android.build.gradle.BaseExtension> {
+    // The generated project receives valid SemVer from Tauri; Android's public
+    // versionName keeps the upstream version followed by our numeric revision.
+    defaultConfig.versionName = defaultConfig.versionName?.replace("+android.", ".")
     val keyPath = System.getenv("UTAI_ANDROID_STORE_FILE")
     val signing = if (!keyPath.isNullOrBlank()) signingConfigs.maybeCreate("utaiRelease").apply {
         storeFile = file(keyPath)

@@ -111,6 +111,34 @@ fn progress_emitter(
     }
 }
 
+// Dedicated score-render telemetry; workflow voice-progress remains backward compatible.
+#[derive(Clone, serde::Serialize)]
+struct VocalRenderProgress {
+    request_id: String,
+    node_id: String,
+    stage: &'static str,
+    progress: Option<f32>,
+    pass: usize,
+    passes: usize,
+    chunk: usize,
+    chunks: usize,
+}
+
+fn vocal_progress_reporter(
+    app: tauri::AppHandle, state: Arc<AppState>, epoch: u64, request_id: String, node_id: String,
+) -> crate::inference::render_progress::Reporter {
+    Arc::new(move |step| {
+        if state.inference.voice_cancelled(epoch) { return; }
+        let progress = if step.stage == "loading" { None }
+            else if step.stage == "saving" { Some(0.98) }
+            else { Some(0.02 + 0.94 * step.completed) };
+        let _ = app.emit("vocal-render-progress", VocalRenderProgress {
+            request_id: request_id.clone(), node_id: node_id.clone(), stage: step.stage,
+            progress, pass: step.pass, passes: step.passes, chunk: step.chunk, chunks: step.chunks,
+        });
+    })
+}
+
 // ─── aux model resolution (models_dir/auxiliary/..., models::AUX_DIR_NAME) ───
 
 // pub(crate): the S41 audition commands (commands/audition.rs) resolve the
@@ -1821,6 +1849,7 @@ pub async fn render_vocal_segment(
     voice_name: String,
     model_path: String,
     node_id: String,
+    request_id: Option<String>,
     score: Vec<ScoreNote>,
     f0_cents: Vec<f32>,
     f0_voiced: Vec<u8>,
@@ -1832,6 +1861,11 @@ pub async fn render_vocal_segment(
     let app = state.inner().clone();
     let _voice_guard = VoiceRunGuard::acquire()?; // held to the end of the render
     let run_epoch = app.inference.begin_voice_run();
+    let reporter = vocal_progress_reporter(app_handle.clone(), app.clone(), run_epoch,
+        request_id.unwrap_or_default(), node_id.clone());
+    reporter(crate::inference::render_progress::Step {
+        stage: "loading", completed: 0.0, pass: 0, passes: 0, chunk: 0, chunks: 0,
+    });
 
     // ── validate the request (敌意输入边界) ──
     if score.is_empty() {
@@ -2095,7 +2129,7 @@ pub async fn render_vocal_segment(
 
             // mirror run_sovits: evict foreign GPU sessions, keep this model's own family.
             {
-                let mut keep = vec![path.clone()];
+                let mut keep = vec![path.clone(), s2cv_path.clone()];
                 if let (Some(dir), Some(stem)) = (path.parent(), path.file_stem()) {
                     let stem = stem.to_string_lossy();
                     keep.push(dir.join(format!("{}.f0.onnx", stem)));
@@ -2110,8 +2144,8 @@ pub async fn render_vocal_segment(
             let (diffusion, vocoder, f0_predictor) =
                 resolve_sovits_quality(&app, &entry, dim, hop_size, &mut sv, None)?;
             guard_blend_vs_diffusion(&entry, &sv.spk_mix, diffusion.is_some())?;
-            let cv_sid = app.inference.ensure_aux_loaded_on(&cv_path, sv.gpu_extract).map_err(|e| e.to_string())?;
-            let rmvpe_sid = app.inference.ensure_aux_loaded_on(&rmvpe_path, sv.gpu_extract).map_err(|e| e.to_string())?;
+            let cv_sid = app.inference.defer_aux_on(&cv_path, sv.gpu_extract).map_err(|e| e.to_string())?;
+            let rmvpe_sid = app.inference.defer_aux_on(&rmvpe_path, sv.gpu_extract).map_err(|e| e.to_string())?;
             let mel = app.inference.load_npy(&mel_path).map_err(|e| e.to_string())?;
             // ScoreToCV is the self-sing CONTENT workhorse (net_g already runs on the global device).
             // ⛔ S147 corrects this comment: it used to claim ScoreToCV was "the #1 render-time cost".
@@ -2134,6 +2168,7 @@ pub async fn render_vocal_segment(
             let cluster = resolve_cluster_asset(&app, &entry, &sv.spk_mix, sv.speaker_id, sv.cluster_ratio);
 
             tauri::async_runtime::spawn_blocking(move || {
+                let _progress_scope = crate::inference::render_progress::install(reporter, range_passes);
                 let cancel = || app.inference.voice_cancelled(run_epoch);
                 let score_ref: Vec<g2p::ScoreEvt> = score_owned
                     .iter()
@@ -2214,6 +2249,7 @@ pub async fn render_vocal_segment(
 
                     crate::inference::vocal_range::apply_dead_only_windows_alts(&mut result.audio, sr, total_frames, &range_windows, &range_alts, &range_spans, range_model, false, |s, own_windows| {
                         pass.set(pass.get() + 1);
+                        crate::inference::render_progress::set_pass(pass.get() + 1);
                         let off = pass.get() as f32;
                         let donor_progress = |p: f32| progress((off + p) / range_passes as f32);
                         let keep_samples = crate::inference::vocal_range::donor_keep_samples(
@@ -2278,6 +2314,8 @@ pub async fn render_vocal_segment(
                         tracing::info!("range: level-match {t} dB — {hit} rescued note(s) pushed down");
                     }
                 }
+                if cancel() { return Err("CANCELLED".into()); }
+                crate::inference::render_progress::report("saving", 1.0, 0, 0);
                 commit_rendered_audio(result, output_path)
             })
             .await
@@ -2290,12 +2328,12 @@ pub async fn render_vocal_segment(
             rv.rms_mix_rate = 1.0;
             rv.formant = 0.0; // audio-node formant is separate from the vocal editor's formant lane/scalar (formant_env)
 
-            app.inference.engine.release_gpu_sessions_except(&[path.clone()]);
+            app.inference.engine.release_gpu_sessions_except(&[path.clone(), s2cv_path.clone()]);
             app.inference
                 .load_voice(&voice_name, &path, VoiceBackendType::Rvc, sample_rate, entry.index_path.as_ref())
                 .map_err(|e| e.to_string())?;
-            let cv_sid = app.inference.ensure_aux_loaded_on(&cv_path, rv.gpu_extract).map_err(|e| e.to_string())?;
-            let rmvpe_sid = app.inference.ensure_aux_loaded_on(&rmvpe_path, rv.gpu_extract).map_err(|e| e.to_string())?;
+            let cv_sid = app.inference.defer_aux_on(&cv_path, rv.gpu_extract).map_err(|e| e.to_string())?;
+            let rmvpe_sid = app.inference.defer_aux_on(&rmvpe_path, rv.gpu_extract).map_err(|e| e.to_string())?;
             let mel = app.inference.load_npy(&mel_path).map_err(|e| e.to_string())?;
             // ScoreToCV on the GLOBAL device (on_gpu=true = FOLLOW the device preference; the default Auto
             // falls back CUDA→DirectML→CPU, so no GPU-less crash) instead of forced-CPU — it's the self-sing
@@ -2308,6 +2346,7 @@ pub async fn render_vocal_segment(
             let handle = app.inference.voice_handle(&voice_name).map_err(|e| e.to_string())?;
 
             tauri::async_runtime::spawn_blocking(move || {
+                let _progress_scope = crate::inference::render_progress::install(reporter, range_passes);
                 let cancel = || app.inference.voice_cancelled(run_epoch);
                 let score_ref: Vec<g2p::ScoreEvt> = score_owned
                     .iter()
@@ -2368,6 +2407,7 @@ pub async fn render_vocal_segment(
 
                     crate::inference::vocal_range::apply_dead_only_windows_alts(&mut result.audio, sr, total_frames, &range_windows, &range_alts, &range_spans, range_model, false, |s, own_windows| {
                         pass.set(pass.get() + 1);
+                        crate::inference::render_progress::set_pass(pass.get() + 1);
                         let off = pass.get() as f32;
                         let donor_progress = |p: f32| progress((off + p) / range_passes as f32);
                         let keep_samples = crate::inference::vocal_range::donor_keep_samples(
@@ -2428,6 +2468,8 @@ pub async fn render_vocal_segment(
                         tracing::info!("range: level-match {t} dB — {hit} rescued note(s) pushed down");
                     }
                 }
+                if cancel() { return Err("CANCELLED".into()); }
+                crate::inference::render_progress::report("saving", 1.0, 0, 0);
                 commit_rendered_audio(result, output_path)
             })
             .await

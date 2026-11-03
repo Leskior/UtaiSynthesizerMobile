@@ -11,7 +11,7 @@ const DIRS: ResizeDir[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
 export function PanelResizeHandles({
   start,
 }: {
-  start: (dir: ResizeDir) => (e: React.PointerEvent) => void;
+  start: (dir: ResizeDir) => (e: React.PointerEvent<HTMLDivElement>) => void;
 }) {
   return (
     <>

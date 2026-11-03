@@ -171,6 +171,7 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
   const [tool, setTool] = useState<Tool>(() => layout.singlePane ? "hand" : "arrow");
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [gridOptionsOpen, setGridOptionsOpen] = useState(false);
+  const [noteActionsOpen, setNoteActionsOpen] = useState(false);
   const [gridDiv, setGridDiv] = useState(2); // 1/8 default
   const [laneOpen, setLaneOpen] = useState(false); // ② bottom automation lane — collapsed by default (§user)
   const [laneParam, setLaneParam] = useState<LaneView>("loudness");
@@ -186,6 +187,7 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
   const dragRef = useRef<DragState | null>(null);
   const mouseRef = useRef<{ x: number; y: number } | null>(null);
   const clipboardRef = useRef<Note[]>([]);
+  const editPointerRef = useRef<number | null>(null);
   const lyricCancelRef = useRef(false); // Escape in the lyric input → suppress the unmount-blur commit
   const lyricNavRef = useRef(false); // Tab/Shift+Tab navigating between notes → suppress the old input's unmount-blur (it already committed)
 
@@ -1070,6 +1072,8 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
   useEffect(() => {
     playback.getPreviewContext();
     const release = () => {
+      editPointerRef.current = null;
+      if (dragRef.current?.kind === "ruler-seek") useAudioStore.getState().setSeeking(false);
       if (dragRef.current) { dragRef.current = null; requestRedraw(); }
       if (edgeRafRef.current) { cancelAnimationFrame(edgeRafRef.current); edgeRafRef.current = 0; }
       if (playRafRef.current) { cancelAnimationFrame(playRafRef.current); playRafRef.current = 0; setPlaying(false); }
@@ -1292,7 +1296,8 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
 
   // ── pointer handlers ──
   const onPointerDown = useCallback((e: React.PointerEvent) => {
-    if (e.button !== 0) return;
+    if (!e.isPrimary || e.button !== 0 || editPointerRef.current !== null) return;
+    editPointerRef.current = e.pointerId;
     // Commit any focused-field edit session (BPM box) before this gesture mutates notes — its store
     // writes would otherwise fold into the field's open history transaction (see Arrangement
     // handleMouseDown for the full story; the natural blur fires only after this handler).
@@ -1482,6 +1487,7 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
   }, [setActivePane, selectNotes, applyNoteEdits, part, segmentId]);
 
   const onPointerMove = useCallback((e: React.PointerEvent) => {
+    if (e.pointerType !== "mouse" && editPointerRef.current !== e.pointerId) return;
     const p = localXY(e.clientX, e.clientY);
     mouseRef.current = p;
     const d = dragRef.current;
@@ -1638,12 +1644,20 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
   }, [requestRedraw]);
 
   const onPointerUp = useCallback((e: React.PointerEvent) => {
+    if (editPointerRef.current !== e.pointerId) return;
+    editPointerRef.current = null;
     const d = dragRef.current;
     dragRef.current = null;
     if (edgeRafRef.current) { cancelAnimationFrame(edgeRafRef.current); edgeRafRef.current = 0; }
     if (!d) return; // a bare key/note click (no drag) — let its short audition tone ring out
     playback.stopPreviewTone();
-    (e.currentTarget as Element).releasePointerCapture?.(e.pointerId);
+    const canvas = e.currentTarget as Element;
+    if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    if (e.type !== "pointerup") {
+      if (d.kind === "ruler-seek") useAudioStore.getState().setSeeking(false);
+      requestRedraw();
+      return;
+    }
 
     if (d.kind === "marquee" || d.kind === "marquee-delete") {
       const ids = notesInMarquee(d);
@@ -1745,9 +1759,16 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
   // native context menu inside the editor either way. One set() = one undo step; empty curve clears the lane.
   const onContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
-    if (!part || !laneOpenRef.current) return;
+    if (!part) return;
     const { x, y } = localXY(e.clientX, e.clientY);
-    if (y < noteBottom() || x < KEY_COL_W) return;
+    if (x < KEY_COL_W || y < RULER_H) return;
+    if (!laneOpenRef.current || y < noteBottom()) {
+      const hit = noteAt(e.clientX, e.clientY);
+      if (hit && !selRef.current.has(hit.note.id)) selectNotes([hit.note.id]);
+      mouseRef.current = { x, y };
+      setNoteActionsOpen(true);
+      return;
+    }
     if (laneParamRef.current === "phoneme") {
       // S167c: never clear while a lane gesture is in flight — a chorded right-click mid-drag
       // would clear the edit and then have pointerup re-commit it (two contradictory undo steps).
@@ -1776,7 +1797,7 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
     setSegmentParamCurve(part.trackId, segmentId, cfg.id, xs.length ? { xs, ys } : undefined);
     requestRedraw();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [part, segmentId, setSegmentParamCurve, requestRedraw]);
+  }, [part, segmentId, setSegmentParamCurve, requestRedraw, selectNotes]);
 
   const notesInMarquee = (d: DragState): string[] => {
     const v = viewRef.current;
@@ -1868,23 +1889,11 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
       const p = part;
       if (!p) return;
-      const sel = [...selRef.current];
-      if (e.key === "Delete" || e.key === "Backspace") {
-        if (sel.length) { e.preventDefault(); commitNotes(p.notes.filter((n) => !selRef.current.has(n.id)), []); selectNotes([]); }
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
-        e.preventDefault(); selectNotes(p.notes.map((n) => n.id));
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
-        clipboardRef.current = p.notes.filter((n) => selRef.current.has(n.id));
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x") {
-        clipboardRef.current = p.notes.filter((n) => selRef.current.has(n.id));
-        if (sel.length) { commitNotes(p.notes.filter((n) => !selRef.current.has(n.id)), []); selectNotes([]); }
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
-        pasteAt();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
-        e.preventDefault(); clipboardRef.current = p.notes.filter((n) => selRef.current.has(n.id)); pasteAt(true);
-      } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key) && sel.length) {
-        e.preventDefault(); nudge(e.key);
-      } else if (e.key === "Escape") {
+      const action = e.key === "Delete" || e.key === "Backspace" ? "delete"
+        : (e.ctrlKey || e.metaKey) ? ({ a: "all", c: "copy", x: "cut", v: "paste", d: "duplicate" } as Record<string, string>)[e.key.toLowerCase()]
+        : ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key) ? e.key : undefined;
+      if (action) { e.preventDefault(); noteAction(action); }
+      else if (e.key === "Escape") {
         // Cancel a live gesture / stop preview playback — MUST also stop the sustained tone (else it rings).
         if (playRafRef.current) { cancelAnimationFrame(playRafRef.current); playRafRef.current = 0; playback.stopPreviewTone(); setPlaying(false); }
         else if (dragRef.current) { dragRef.current = null; playback.stopPreviewTone(); requestRedraw(); } else selectNotes([]);
@@ -1924,6 +1933,22 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
     const next = part.notes.map((n) => (selRef.current.has(n.id) ? { ...n, tick: n.tick + dT, pitch: n.pitch + dP } : n));
     commitNotes(next, [...selRef.current]);
   };
+
+  function noteAction(action: string) {
+    if (!part) return;
+    const selected = part.notes.filter(n => selRef.current.has(n.id));
+    if (action === "all") selectNotes(part.notes.map(n => n.id));
+    else if (action === "clear") selectNotes([]);
+    else if (action === "lyric" && selected[0]) setLyricEdit(lyricEditFor(selected[0]));
+    else if (action === "paste") pasteAt();
+    else if (action.startsWith("Arrow")) nudge(action);
+    else {
+      if (action === "copy" || action === "cut" || action === "duplicate") clipboardRef.current = selected;
+      if (action === "delete" || action === "cut") {
+        if (selected.length) { commitNotes(part.notes.filter(n => !selRef.current.has(n.id)), []); selectNotes([]); }
+      } else if (action === "duplicate") pasteAt(true);
+    }
+  }
 
   // ── wheel (Ctrl=h-zoom cursor-anchored / Alt=row-height / plain=v-scroll / Shift=h-scroll) ──
   const onWheel = useCallback((e: React.WheelEvent) => {
@@ -1989,6 +2014,11 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
       v.ppt = Math.max(0.02, Math.min(4, v.ppt * factor));
       scrollTo(tick * v.ppt - x);
     },
+    tap: (x, y) => {
+      mouseRef.current = localXY(x, y);
+      const hit = noteAt(x, y);
+      selectNotes(hit ? [hit.note.id] : []);
+    },
     doubleTap: (x, y) => canvasMouse(canvasRef.current, "dblclick", x, y),
     hold: (x, y) => canvasMouse(canvasRef.current, "contextmenu", x, y),
   }, tool === "hand");
@@ -2037,6 +2067,7 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
         </div>
         <div className="vocal-editor-header-spacer" />
         <button className="vocal-inspector-toggle" aria-expanded={inspectorOpen} onClick={() => setInspectorOpen(!inspectorOpen)}><Icon name="settings" size={16} />{t("mobile.voiceParams")}</button>
+        <button className="vocal-icon-btn vocal-note-actions" aria-label={t("mobile.noteActions")} onClick={() => setNoteActionsOpen(true)}><Icon name="more" size={16} /></button>
         <button className="vocal-icon-btn mobile-vocal-grid" aria-label={t("mobile.gridSettings")} onClick={() => setGridOptionsOpen(true)}><Icon name="editor" size={16} /></button>
         <button className="mobile-vocal-render" disabled={vocalRenderActive} aria-label={t("vocalEditor.render.render")} onClick={() => void render()}><Icon name="audio" size={17} /></button>
         {/* S87 grid-snap ON/OFF. The 1/12 lines are drawn either way — with snapping off they are a
@@ -2147,7 +2178,26 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
         />
         </div>
       </div>
-      {gridOptionsOpen && <ActionSheet title={t("mobile.gridSettings")} onClose={() => setGridOptionsOpen(false)}><h3 className="settings-section-title">{t("vocalEditor.grid")}</h3><div className="sheet-grid-options">{GRID_DIVS.map(g => <button key={g.div} className={gridDiv === g.div ? "active" : ""} onClick={() => setGridDiv(g.div)}>{g.key}</button>)}</div><div className="sheet-menu-items"><button onClick={toggleSnapNotes}>{t("vocalEditor.snapNotesTip")}<span>{snapNotes ? "✓" : "—"}</span></button></div><p className="settings-note">{t("mobile.handHint")}</p></ActionSheet>}
+      {noteActionsOpen && <ActionSheet title={t("mobile.noteActions")} onClose={() => setNoteActionsOpen(false)}>
+        <div className="sheet-menu-items">{([
+          ["all", "mobile.selectAll"], ["clear", "mobile.clearSelection"],
+          ["lyric", "mobile.editLyric"], ["copy", "menu.copy"], ["cut", "menu.cut"],
+          ["paste", "menu.paste"], ["duplicate", "mobile.duplicateNotes"], ["delete", "toolbar.delete"],
+          ["ArrowLeft", "mobile.nudgeLeft"], ["ArrowRight", "mobile.nudgeRight"],
+          ["ArrowUp", "mobile.nudgeUp"], ["ArrowDown", "mobile.nudgeDown"],
+        ] as const).map(([action, label]) => <button key={action}
+          disabled={action === "paste" ? !clipboardRef.current.length
+            : action === "all" ? !part.notes.length : !selectedNotes.length}
+          onClick={() => { setNoteActionsOpen(false); noteAction(action); }}>{t(label)}</button>)}</div>
+      </ActionSheet>}
+      {gridOptionsOpen && <ActionSheet title={t("mobile.gridSettings")} onClose={() => setGridOptionsOpen(false)}><h3 className="settings-section-title">{t("vocalEditor.grid")}</h3><div className="sheet-grid-options">{GRID_DIVS.map(g => <button key={g.div} className={gridDiv === g.div ? "active" : ""} onClick={() => setGridDiv(g.div)}>{g.key}</button>)}</div><div className="sheet-menu-items"><button onClick={toggleSnapNotes}>{t("vocalEditor.snapNotesTip")}<span>{snapNotes ? "✓" : "—"}</span></button></div><label className="sheet-meter">{t("mobile.noteHeight")}<input type="range" min={V_ROW_H_MIN} max={V_ROW_H_MAX} step="1" defaultValue={viewRef.current.rowH} onChange={e => {
+        const v = viewRef.current;
+        const cy = (RULER_H + noteBottom()) / 2;
+        const cents = yToCents(cy, v);
+        v.rowH = Number(e.target.value);
+        v.scrollY = Math.max(0, Math.min(Math.max(0, rowsContentHeight(v.rowH) - visNoteH()), centsToY(cents, { ...v, scrollY: 0 }) - cy));
+        requestRedraw();
+      }} /></label><p className="settings-note">{t("mobile.handHint")}</p></ActionSheet>}
     </div>
   );
 }

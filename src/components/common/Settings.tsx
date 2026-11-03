@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "../../lib/invoke";
-import { listen } from "@tauri-apps/api/event";
-import { getVersion } from "@tauri-apps/api/app";
+import { getAppVersion } from "../../lib/appVersion";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../store/app";
 import { useProjectStore } from "../../store/project";
@@ -12,16 +11,17 @@ import { useMsstModelStore } from "../../store/msst-models";
 import { stretchedArtifactPaths, stretchInFlight } from "../../lib/audio/stretchCache";
 import { clipboardReferencedPaths } from "../../lib/clipboard";
 import { historyReferencedAudioPaths } from "../../store/history";
-import { hfBaseForMirror } from "../../lib/models/msst-catalog";
 import { backendErrorMessage } from "../../lib/backendError";
 import { fmtSize } from "../../lib/constants";
 import { useFloatingPanel } from "../../lib/useFloatingPanel";
 import { startupComponentCheckEnabled, setStartupComponentCheckEnabled } from "../../lib/startupCheck";
 import { PanelResizeHandles } from "./PanelResizeHandles";
+import { AssetPackPanel } from "./AssetPackPanel";
+import { InferenceSettings } from "./InferenceSettings";
 import "./Settings.css";
+import { runAppUpdateCheck, startupUpdateCheckEnabled, setStartupUpdateCheckEnabled } from "../../lib/appUpdate";
 
 interface StorageReport { data_dir: string; cache_bytes: number; models_bytes: number; msst_bytes: number; logs_bytes: number; dictionaries_bytes: number }
-interface AssetStatus { id: string; missing: number; totalBytes: number; missingBytes: number; downloading: boolean }
 
 function collectProtectedPaths(): string[] {
   const prot = new Set<string>();
@@ -58,11 +58,11 @@ export function Settings({ onClose }: { onClose: () => void }) {
   });
   const [version, setVersion] = useState("");
   const [storage, setStorage] = useState<StorageReport | null>(null);
-  const [assets, setAssets] = useState<AssetStatus[]>([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState("");
   const [startupCheck, setStartupCheck] = useState(startupComponentCheckEnabled);
+  const [autoUpdate, setAutoUpdate] = useState(startupUpdateCheckEnabled);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const mirror = useMsstModelStore((s) => s.mirror);
   const setMirror = useMsstModelStore((s) => s.setMirror);
   const ghMirror = useMsstModelStore((s) => s.ghMirror);
@@ -75,21 +75,13 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const rangeTesting = useVoiceModelStore((s) => Object.keys(s.rangeTesting).length > 0);
   const blocked = isPlaying || decoding || rendering || working || rangeTesting;
   const refresh = useCallback(async () => {
-    const [report, packs] = await Promise.all([
-      invoke<StorageReport>("get_storage_report"), invoke<AssetStatus[]>("asset_pack_status"),
-    ]);
+    const report = await invoke<StorageReport>("get_storage_report");
     setStorage(report);
-    setAssets(packs.filter((p) => p.id === "aux-inference" || p.id === "aux-autotune"));
   }, []);
   useEffect(() => {
-    void getVersion().then(setVersion).catch(() => {});
+    void getAppVersion().then(setVersion).catch(() => {});
     void refresh().catch((e) => setMessage(String(e)));
     void useMsstModelStore.getState().refreshGhPresets();
-    const listener = listen<{ pack: string; stage: string; file: string; downloaded: number; total: number }>("asset-pack-progress", ({ payload: p }) => {
-      setProgress(`${p.pack} · ${p.file} · ${fmtSize(p.downloaded)} / ${fmtSize(p.total)}`);
-      if (["done", "failed", "cancelled"].includes(p.stage)) void refresh().catch(() => {});
-    });
-    return () => { void listener.then((unlisten) => unlisten()); };
   }, [refresh]);
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true); setMessage("");
@@ -110,7 +102,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
     setMessage(`${t("android.freed")} ${fmtSize(freed)}`);
   });
   return <aside className="settings-panel" style={style}>
-    <div className="panel-header" onMouseDown={startDrag}><span className="panel-title">{t("menu.settings")}</span><button className="panel-close" onClick={onClose}>×</button></div>
+    <div className="panel-header" onPointerDown={startDrag}><span className="panel-title">{t("menu.settings")}</span><button className="panel-close" onClick={onClose}>×</button></div>
     <PanelResizeHandles start={startResize} />
     <div className="settings-content">
       <section className="settings-section">
@@ -120,6 +112,15 @@ export function Settings({ onClose }: { onClose: () => void }) {
         </select>
         <p className="settings-note">{t("android.inference")}</p>
         <p className="settings-note">{t("android.models")}</p>
+      </section>
+      <section className="settings-section" style={{ marginTop: 16 }}>
+        <h3 className="settings-section-title">{t("androidUpdate.title")}</h3>
+        <label><input type="checkbox" checked={autoUpdate} onChange={(e) => { setAutoUpdate(e.target.checked); setStartupUpdateCheckEnabled(e.target.checked); }} /> {t("androidUpdate.automatic")}</label>
+        <p className="settings-note">{t("androidUpdate.source")}</p>
+        <button disabled={checkingUpdate} onClick={() => {
+          setCheckingUpdate(true);
+          void runAppUpdateCheck().finally(() => setCheckingUpdate(false));
+        }}>{t(checkingUpdate ? "androidUpdate.checking" : "androidUpdate.check")}</button>
       </section>
       <section className="settings-section" style={{ marginTop: 16 }}>
         <h3 className="settings-section-title">{t("android.downloadSource")}</h3>
@@ -137,13 +138,9 @@ export function Settings({ onClose }: { onClose: () => void }) {
       <section className="settings-section" style={{ marginTop: 16 }}>
         <h3 className="settings-section-title">{t("android.assets")}</h3>
         <label><input type="checkbox" checked={startupCheck} onChange={(e) => { setStartupCheck(e.target.checked); setStartupComponentCheckEnabled(e.target.checked); }} /> {t("android.checkAssets")}</label>
-        {assets.map((pack) => <div key={pack.id}>
-          <div>{pack.id} · {fmtSize(pack.totalBytes)} · {t("android.missing", { count: pack.missing })}</div>
-          <button disabled={busy || assets.some((p) => p.downloading) || pack.missing === 0} onClick={() => void run(() => invoke("download_asset_pack", { id: pack.id, hfBase: hfBaseForMirror(mirror) }))}>{t("android.download")}</button>
-          {pack.downloading && <button onClick={() => void invoke("cancel_asset_pack_download")}>{t("common.cancel")}</button>}
-        </div>)}
-        {progress && <p className="settings-note">{progress}</p>}
+        <AssetPackPanel />
       </section>
+      <InferenceSettings blocked={blocked || busy} />
       <section className="settings-section" style={{ marginTop: 16 }}>
         <h3 className="settings-section-title">{t("android.storageTitle")}</h3>
         <p className="settings-note">{t("android.storage")}</p>

@@ -6,6 +6,9 @@
 //   3. deposit the baked wav as a processedOutputs OVERLAY — non-undoable (sig-invisible) and it rides
 //      the SAME lane machinery as an audio track's sub-lanes, so it plays back / persists / mutes for free.
 import { invoke } from "../invoke";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { useVocalRenderStore } from "../../store/vocal-render";
+import type { RenderProgressEvent } from "./renderProgress";
 import { RVC_DEFAULTS, SOVITS_DEFAULTS, type RvcOptions, type SovitsOptions } from "../workflow/voiceDefaults";
 import { evalF0CentsFrames, evalCurveAt } from "../f0eval";
 import { isBreathLyric, isRestLyric, isSilentLyric, vocalTokens, ZERO_TRANSITION, DEFAULT_CONSONANT_EMPHASIS_DB, DEFAULT_CONSONANT_VALLEY, type VocalTokens } from "../vocalNotes";
@@ -497,6 +500,13 @@ export async function renderVocalSegment(req: {
   if (useAppStore.getState().vocalRenderActive) throw new Error(VOCAL_RENDER_BUSY);
   useAppStore.getState().setVocalRenderActive(true);
   useAppStore.getState().setRenderingVocalTrackId(trackId); // ② spinner on this track's header while rendering (§user)
+  const requestId = `${segmentId}:${Date.now().toString(36)}:${vocalRunSeq++}`;
+  const progressStore = useVocalRenderStore.getState;
+  progressStore().start(requestId, segmentId, useProjectStore.getState().tracks.find((t) => t.id === trackId)?.name ?? req.voiceName);
+  let unlisten: UnlistenFn | undefined;
+  const checkCancelled = () => {
+    if (progressStore().current?.requestId === requestId && progressStore().current?.cancelling) throw new Error("CANCELLED");
+  };
 
   const seg = () =>
     useProjectStore.getState().tracks.find((t) => t.id === trackId)?.segments.find((s) => s.id === segmentId);
@@ -510,16 +520,25 @@ export async function renderVocalSegment(req: {
     deposit([{ laneId: VOCAL_LANE_ID, laneLabel, group: laneLabel, audioPath: "", totalDurationMs: 0, waveformPeaks: [], outputNodeId: VOCAL_LANE_ID, loading: true }]);
   }
   try {
+    // Register before invoking: even the first loading event belongs to this invocation.
+    try {
+      unlisten = await listen<RenderProgressEvent>("vocal-render-progress", ({ payload }) => progressStore().update(payload));
+    } catch (error) {
+      logToBackend("warn", `Vocal progress listener unavailable: ${String(error)}`);
+    }
+    checkCancelled();
     const raw = await invoke<string>("ensure_cache_dir", {
       segmentId: `${segmentId}/v${Date.now().toString(36)}${(vocalRunSeq++).toString(36)}`,
     });
     const outputPath = `${raw.replace(/\\/g, "/")}/vocal.wav`;
+    checkCancelled();
     // S66/O5: Rust writes the wav to outputPath and returns just the path (the old samples-JSON
     // response + save_temp_audio write-back peaked at ~200MB of IPC per render).
     await invoke<{ path: string; sample_rate: number }>("render_vocal_segment", {
       voiceName: req.voiceName,
       modelPath: req.modelPath,
       nodeId: segmentId,
+      requestId,
       score: req.triples,
       f0Cents: req.f0Cents,
       f0Voiced: req.f0Voiced,
@@ -528,7 +547,10 @@ export async function renderVocalSegment(req: {
       outputPath,
       options: req.options,
     });
+    checkCancelled();
+    progressStore().update({ request_id: requestId, node_id: segmentId, stage: "waveform", progress: 0.99, pass: 0, passes: 0, chunk: 0, chunks: 0 });
     const info = await invoke<AudioFileInfo>("load_audio_file", { path: outputPath });
+    checkCancelled();
     if (seg()) {
       deposit([{ laneId: VOCAL_LANE_ID, laneLabel, group: laneLabel, audioPath: outputPath, totalDurationMs: info.duration_ms, waveformPeaks: info.peaks, outputNodeId: VOCAL_LANE_ID, renderedSig: req.renderedSig }]);
     }
@@ -536,6 +558,8 @@ export async function renderVocalSegment(req: {
     if (seg()) deposit(prevOutputs); // restore the prior bake (re-render) or clear the first-render spinner
     throw e;
   } finally {
+    unlisten?.();
+    progressStore().finish(requestId);
     useAppStore.getState().setVocalRenderActive(false);
     useAppStore.getState().setRenderingVocalTrackId(null);
   }

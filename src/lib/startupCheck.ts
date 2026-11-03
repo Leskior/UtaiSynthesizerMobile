@@ -1,6 +1,6 @@
 // Android startup integrity and inference-asset checks. No Python runtime or desktop updater.
 import { invoke } from "./invoke";
-import { getVersion } from "@tauri-apps/api/app";
+import { getAppVersion } from "./appVersion";
 import i18n from "../i18n";
 import { loadSetting, saveSetting } from "./settings";
 import { hfBaseForMirror } from "./models/msst-catalog";
@@ -36,7 +36,7 @@ export async function runBundledIntegrityCheck(): Promise<void> {
     () => ({ missing: [], ort_fallback: false }) as BundledIntegrity,
   );
   if (report.missing.length === 0 && !report.ort_fallback) return;
-  const version = await getVersion().catch(() => "?");
+  const version = await getAppVersion().catch(() => "?");
   if (loadSetting("utai.bundledCheckMuted", "") === version) return;
 
   const lines = report.missing.slice(0, 8).map((p) => `· ${p}`);

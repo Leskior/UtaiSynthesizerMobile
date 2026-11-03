@@ -94,7 +94,7 @@ export function MsstModelManager({ onClose }: { onClose: () => void }) {
 
   return (
     <aside className="msst-model-manager" style={panelStyle}>
-      <div className="panel-header" onMouseDown={startDrag}>
+      <div className="panel-header" onPointerDown={startDrag}>
         <span className="panel-title">{lang === "zh" ? "资源管理" : lang === "ja" ? "リソース管理" : "Resource Manager"}</span>
         <button className="panel-close" onClick={onClose}>X</button>
       </div>

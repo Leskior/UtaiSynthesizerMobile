@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type React from "react";
+import { usePointerDrag } from "./usePointerDrag";
 import { loadSetting, saveSetting } from "./settings";
 
 export interface PanelRect {
@@ -51,37 +52,28 @@ export function useFloatingPanel(opts: {
     return () => window.removeEventListener("resize", onWindowResize);
   }, [minW, minH]);
 
-  const startDrag = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest("button")) return;
-    const offX = e.clientX - rectRef.current.x;
-    const offY = e.clientY - rectRef.current.y;
-    const onMove = (ev: MouseEvent) => {
-      setRect((r) => ({
-        ...r,
-        x: Math.min(Math.max(0, ev.clientX - offX), window.innerWidth - KEEP_X),
-        y: Math.min(Math.max(0, ev.clientY - offY), window.innerHeight - KEEP_Y),
-      }));
-    };
-    const onUp = () => {
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", onUp);
-      persist();
-    };
-    document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", onUp);
-  };
+  const dragOffset = useRef({ x: 0, y: 0 });
+  const startDrag = usePointerDrag<HTMLDivElement>({
+    start: (e) => {
+      if ((e.target as HTMLElement).closest("button")) return false;
+      // Android panels fill the workspace; moving their header is intentionally disabled.
+      if ((e.currentTarget.closest(".app-shell"))) return false;
+      dragOffset.current = { x: e.clientX - rectRef.current.x, y: e.clientY - rectRef.current.y };
+    },
+    move: (e) => setRect(r => ({ ...r,
+      x: Math.max(0, Math.min(e.clientX - dragOffset.current.x, window.innerWidth - KEEP_X)),
+      y: Math.max(0, Math.min(e.clientY - dragOffset.current.y, window.innerHeight - KEEP_Y)),
+    })),
+    end: persist,
+  });
 
-  const startResize = (dir: ResizeDir) => (e: React.PointerEvent) => {
-    // no preventDefault: cancelling pointerdown suppresses the compat mousedown that
-    // dismisses open menus/popups (review S67); selection during the drag is
-    // suppressed via a temporary body user-select instead
-    e.stopPropagation();
-    const from = { ...rectRef.current };
-    const sx = e.clientX;
-    const sy = e.clientY;
-    const prevSelect = document.body.style.userSelect;
-    document.body.style.userSelect = "none";
-    const onMove = (ev: PointerEvent) => {
+  const resizing = useRef<{ dir: ResizeDir; from: PanelRect; sx: number; sy: number } | null>(null);
+  const beginResize = usePointerDrag<HTMLDivElement>({
+    start: () => !!resizing.current,
+    move: (ev) => {
+      const state = resizing.current;
+      if (!state) return;
+      const { dir, from, sx, sy } = state;
       const dx = ev.clientX - sx;
       const dy = ev.clientY - sy;
       setRect(() => {
@@ -113,15 +105,13 @@ export function useFloatingPanel(opts: {
         }
         return { x, y, w: cw, h: ch };
       });
-    };
-    const onUp = () => {
-      document.removeEventListener("pointermove", onMove);
-      document.removeEventListener("pointerup", onUp);
-      document.body.style.userSelect = prevSelect;
-      persist();
-    };
-    document.addEventListener("pointermove", onMove);
-    document.addEventListener("pointerup", onUp);
+    },
+    end: () => { resizing.current = null; persist(); },
+  });
+  const startResize = (dir: ResizeDir) => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!e.isPrimary || e.button !== 0 || resizing.current) return;
+    resizing.current = { dir, from: { ...rectRef.current }, sx: e.clientX, sy: e.clientY };
+    beginResize(e);
   };
 
   /** Spread onto the panel root — position AND size are state-driven (the size

@@ -39,7 +39,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
   }, [x, y, items.length]);
 
   useEffect(() => {
-    const handle = (e: MouseEvent) => {
+    const handle = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) {
         onClose();
       }
@@ -47,10 +47,10 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
-    document.addEventListener("mousedown", handle);
+    document.addEventListener("pointerdown", handle);
     document.addEventListener("keydown", handleKey);
     return () => {
-      document.removeEventListener("mousedown", handle);
+      document.removeEventListener("pointerdown", handle);
       document.removeEventListener("keydown", handleKey);
     };
   }, [onClose]);

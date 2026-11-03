@@ -1,5 +1,50 @@
 {
+  "renderProgress": {
+    "title": "人声渲染",
+    "preparing": "准备渲染…",
+    "loading": "加载模型…",
+    "features": "生成乐谱特征…",
+    "decode": "合成人声…",
+    "postprocess": "处理与拼接…",
+    "saving": "保存音频…",
+    "waveform": "生成波形…",
+    "repair": "音域修补 · 第 {{current}} 轮",
+    "chunk": "分块 {{current}} / {{total}}",
+    "cancel": "取消",
+    "cancelling": "等待当前计算结束后取消…",
+    "stopping": "取消中",
+    "percent": "本轮 {{percent}}%"
+  },
+  "horizontalScroll": "水平滚动",
+  "androidCpu": {
+    "title": "推理性能", "backend": "计算方式", "threads": "并行线程数",
+    "auto": "自动（XNNPACK / NNAPI / CPU）", "xnnpack": "XNNPACK / CPU", "cpu": "仅 CPU", "legacy": "旧版配置（对比用）",
+    "automaticThreads": "自动（最多 4 线程）", "apply": "应用配置", "saved": "已保存，下次推理使用新配置",
+    "help": "默认启用 CPU 并行优化。若渲染慢，可比较 XNNPACK / CPU 与仅 CPU；更多线程未必更快。修改需等任务完成，日志会记录实际 CPU 时间和线程状态。"
+  },
+  "assetDownloads": {
+    "retryTuning": "重试自动音高", "tuningFailed": "自动音高模型运行异常，已停止自动重试。可在设置的模型列表中重试；音符合成仍可使用。",
+    "rangeCost": "修补唱不出的音符可能追加多轮合成，手机上耗时较长。关闭可加快渲染，但部分音符可能无声或失真。",
+    "aux-inference": "歌声合成与音频分析核心模型",
+    "aux-autotune": "自动音高模型",
+    "count": "已安装 {{done}} / {{total}} 个文件",
+    "files": "查看文件状态",
+    "installed": "已安装", "missing": "缺失", "partial": "可继续下载",
+    "download": "下载中", "verifying": "校验中", "paused": "已暂停，已下载部分会保留"
+  },
   "mobile": {
+    "trackHeight": "轨道高度",    "noteHeight": "音符高度",
+
+    "noteActions": "音符操作",
+    "selectAll": "全选音符",
+    "clearSelection": "取消选择",
+    "editLyric": "编辑歌词",
+    "duplicateNotes": "复制并偏移一格",
+    "nudgeLeft": "向左一格",
+    "nudgeRight": "向右一格",
+    "nudgeUp": "升高半音",
+    "nudgeDown": "降低半音",
+
     "workflowHint": "拖动画布浏览 · 双指缩放 · 依次点按端口连线",
     "timeSignature": "拍号", "beatsPerBar": "每小节拍数", "beatUnit": "拍子单位", "moveUp": "轨道上移", "moveDown": "轨道下移",
     "workspaces": "工作区", "arrange": "编曲", "editor": "编辑", "library": "资源", "more": "更多",
@@ -1251,6 +1296,19 @@
     "PICK_INVALID_NAME": "文件名无效，请重新选择文件。",
     "PICK_NAME_REQUIRED": "无法读取文件名，请选择其他文件提供程序。",
     "MODEL_CONFIG_INVALID": "模型配置缺失或无效。请同时选择 ONNX 和对应 JSON 配置。"
+  },
+  "androidUpdate": {
+    "title": "版本与更新",
+    "automatic": "每次启动时自动检查更新",
+    "source": "检查 Mobile 仓库的正式 ARM64 版本，优先使用下方配置的 GitHub 镜像，失败时尝试直连。",
+    "check": "检查更新",
+    "checking": "正在检查…",
+    "upToDate": "当前已是最新的正式版本",
+    "failed": "检查更新失败，请检查网络或更换 GitHub 访问地址后重试。",
+    "available": "发现新版本 v{{version}}",
+    "body": "可下载新版 Android 安装包。点击下载将在浏览器中打开 APK 地址，安装由系统确认；当前工程不会被关闭。",
+    "later": "稍后",
+    "download": "下载 APK"
   },
   "android": {
     "inference": "推理自动使用 XNNPACK → NNAPI → CPU，按设备能力回退。",

@@ -2,6 +2,8 @@
   position: relative;
   height: 14px;
   cursor: pointer;
+  touch-action: none;
+  user-select: none;
   display: flex;
   align-items: center;
   flex-shrink: 0;

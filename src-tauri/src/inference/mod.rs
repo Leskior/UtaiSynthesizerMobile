@@ -1,6 +1,9 @@
 pub mod autotune;
+pub mod android_runtime;
 #[cfg(target_os = "android")]
 mod android_policy;
+#[cfg(target_os = "android")]
+mod android_cpu;
 pub mod diffusion;
 pub mod engine;
 pub mod f0;
@@ -23,6 +26,7 @@ mod score2cv_cv_ref;
 #[cfg(test)]
 mod score2cv_audit_ref;
 pub mod score2svc;
+pub mod render_progress;
 #[cfg(test)]
 mod score2svc_ref;
 pub mod sovits;
@@ -480,6 +484,10 @@ impl InferenceManager {
     /// Back-compat wrapper: CPU-forced aux session (the S35 default).
     pub fn ensure_aux_loaded(&self, path: &Path) -> Result<String> {
         self.ensure_aux_loaded_on(path, false)
+    }
+
+    pub fn defer_aux_on(&self, path: &Path, on_gpu: bool) -> Result<String> {
+        self.engine.defer_model(path, if on_gpu { None } else { Some(engine::DeviceConfig::Cpu) })
     }
 
     /// Load a .npy as Array2<f32>, cached by path (mel filters / cluster assets).

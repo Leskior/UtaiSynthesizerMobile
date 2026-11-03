@@ -128,9 +128,12 @@ export function TrackList({ width }: Props) {
         if (wasDragging) useHistoryStore.getState().commitTransaction();
       }
     };
+    window.addEventListener("blur", onUp);
     document.addEventListener("mousemove", onMove);
     document.addEventListener("mouseup", onUp);
     return () => {
+      onUp();
+      window.removeEventListener("blur", onUp);
       document.removeEventListener("mousemove", onMove);
       document.removeEventListener("mouseup", onUp);
       document.body.style.cursor = "";
@@ -498,6 +501,7 @@ function TrackItem({
 
   return (
     <div
+      data-track-id={track.id}
       className={`track-item-group ${active ? "active" : ""} ${isEmpty ? "empty" : ""} ${dragging ? "dragging" : ""} ${track.playOriginal ? "play-original" : ""}`}
       style={{ height: totalHeight }}
     >

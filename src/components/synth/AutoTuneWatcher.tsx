@@ -18,7 +18,9 @@
 //  - 后端失败(模型未下载等)→ 60s 冷却自愈重试(下载完成后自动恢复,无需任何按钮),
 //    首次失败一次性 toast + 弹缺模型一键下载对话框(preflightAuxPack 复用,S73c 无手动
 //    按钮后这是唯一的发现入口)。
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { AUTOTUNE_RETRY_EVENT, isAutoTuneModelError } from "../../lib/autoTuneFailure";
 import { useProjectStore } from "../../store/project";
 import { useAppStore } from "../../store/app";
 import { contentSig, inGestureTransaction } from "../../store/history";
@@ -34,6 +36,7 @@ const FAIL_COOLDOWN_MS = 60_000;
 
 let pausedUntil = 0;
 let failNoticeShown = false;
+let modelBlocked = false;
 
 /**
  * THE follow key — everything that can change the θ this segment should be carrying. ONE expression,
@@ -56,6 +59,8 @@ function followSig(content: SegmentContent, tempo: number, p: VocalTrackParams |
 export function AutoTuneWatcher() {
   const tracks = useProjectStore((s) => s.tracks);
   const tempo = useProjectStore((s) => s.tempo);
+  const rendering = useAppStore((s) => s.vocalRenderActive);
+  const [retryEpoch, setRetryEpoch] = useState(0);
   /** segId → 上次处理完的 followSig(见上:判定与入账必须同一表达式)。 */
   const doneRef = useRef(new Map<string, string>());
   const busyRef = useRef(false);
@@ -63,12 +68,23 @@ export function AutoTuneWatcher() {
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    const reset = () => { modelBlocked = false; pausedUntil = 0; failNoticeShown = false; setRetryEpoch((n) => n + 1); };
+    window.addEventListener(AUTOTUNE_RETRY_EVENT, reset);
+    const listener = listen<{ pack: string; stage: string }>("asset-pack-progress", ({ payload }) => {
+      if (payload.pack === "aux-autotune" && payload.stage === "done") reset();
+    });
+    return () => { window.removeEventListener(AUTOTUNE_RETRY_EVENT, reset); void listener.then((stop) => stop()); };
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
     const timer = setTimeout(() => {
       void sweep();
     }, DEBOUNCE_MS);
-    return () => clearTimeout(timer);
+    return () => { disposed = true; clearTimeout(timer); if (retryRef.current) clearTimeout(retryRef.current); };
 
     function scheduleRetry(delay: number): void {
+      if (disposed) return;
       if (retryRef.current) clearTimeout(retryRef.current);
       retryRef.current = setTimeout(() => {
         retryRef.current = null;
@@ -77,6 +93,8 @@ export function AutoTuneWatcher() {
     }
 
     async function sweep(): Promise<void> {
+      if (disposed || modelBlocked) return;
+      if (useAppStore.getState().vocalRenderActive) { scheduleRetry(RETRY_MS); return; }
       const cooldown = pausedUntil - Date.now();
       if (cooldown > 0) {
         scheduleRetry(cooldown + 100); // 冷却期满自动重试=下载完成后无按钮自愈
@@ -84,7 +102,7 @@ export function AutoTuneWatcher() {
       }
       if (busyRef.current || inGestureTransaction()) {
         pendingRef.current = true;
-        if (!busyRef.current) scheduleRetry(RETRY_MS); // 手势让路:busy 的 finally 无人补排,自排
+        scheduleRetry(RETRY_MS);
         return;
       }
       busyRef.current = true;
@@ -106,6 +124,12 @@ export function AutoTuneWatcher() {
             try {
               res = await applyAutoTune(t.id, seg.id, scales, { silent: true });
             } catch (e) {
+              if (isAutoTuneModelError(e)) {
+                modelBlocked = true;
+                console.error("[autotune] model shape/type error; automatic retries stopped:", e);
+                useAppStore.getState().showToast(i18n.t("assetDownloads.tuningFailed"), "error");
+                return;
+              }
               pausedUntil = Date.now() + FAIL_COOLDOWN_MS;
               console.warn("[autotune] follow paused after backend failure:", e);
               if (!failNoticeShown) {
@@ -116,6 +140,7 @@ export function AutoTuneWatcher() {
               scheduleRetry(FAIL_COOLDOWN_MS + 100);
               return;
             }
+            if (disposed) return;
             if (res.stale) {
               // 在途编辑/手势让路:不入账,pending 重排里自然重试(审查 HIGH:入账=永久漏跟随)
               doneRef.current.delete(seg.id);
@@ -141,7 +166,7 @@ export function AutoTuneWatcher() {
         }
       }
     }
-  }, [tracks, tempo]);
+  }, [tracks, tempo, rendering, retryEpoch]);
 
   return null;
 }

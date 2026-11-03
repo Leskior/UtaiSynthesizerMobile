@@ -45,6 +45,10 @@ Android 日志位于应用私有 `files/logs`。按启动时本地时区每日�
 
 前端 `npx vitest run`，原生日志模块 `scripts/android/test-logging.ps1`。后者在 GNU Rust 主机上测试实际 logging.rs，测试夹具只替代无关的 Windows 进程存活查询，不等于整个 Rust crate 或 Android 崩溃测试。具体安装包和设备结果记在 [当前交接](ANDROID_PORT_HANDOFF.md)。
 
+## 2026-11-03 CPU 诊断
+
+2026-11-03 增加推理线程配置、进程 CPU 时间、允许核心和线程采样，以及真实 Android RSS/可用内存诊断；字段含义与限制见 [性能排查](ANDROID_PERFORMANCE_2026-11-03.md)。下载状态轮询不逐次写入活动日志，避免新进度列表淹没用户操作。
+
 ## 2026-11-02 设备验收
 
 执行者：助手，通过 ADB、已授权的桌面控制及调试 WebView 操作生产界面。环境为应用宝 5.10.7600.6676、Android 13 x86_64，经 Houdini 执行 ARM64。安装包 SHA-256 为 `9d7c17d9868963ae1dbeba42eb85323f558a6f1cb3534b53c8e13225c90c9362`，42,610,610 字节，0.12.4 / 12004；设备 `base.apk` hash 相同，v2 签名验证通过。

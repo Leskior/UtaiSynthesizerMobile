@@ -37,6 +37,14 @@ DPAPI 凭据与 Windows 账户/机器绑定，仅复制这两个文件不能保�
 
 应用宝的 Houdini ARM64 转译用于功能检查，原生 ARM64 手机性能、后台/锁屏行为仍须单独验证。
 
+## 2026-11-03：0.12.4.1
+
+当前正式产物 `releases/UtaiSynthesizer-0.12.4.1-arm64-v8a-release.apk`，versionCode 12007，26,969,975 字节；SHA-256 `9acd477fc2b5b7c6510128b87419603d999140ab7fcfe9d5dc7b2927e492ce53`。沿用原发布证书，非调试、唯一 ABI arm64-v8a、minSdk 24、targetSdk 36；当前前端、模型/FFmpeg 原生依赖、16 KiB ELF 对齐、图标、签名与包名检查通过。前端 368 项通过、4 跳过；独立 Rust 16 项通过。
+
+本版包含 [渲染进度](ANDROID_RENDER_PROGRESS.md)、[触摸修复](ANDROID_TOUCH_AUDIT_2026-11-03.md)、[下载/推理修复](ANDROID_PERFORMANCE_2026-11-03.md) 和 [图标/更新检查](ANDROID_ICON_AND_UPDATE_2026-11-03.md)。此前同版本 versionCode 12006 / SHA-256 `66c3f822…` 是手机测速检查点，保留其历史身份，不作为此发布附件。当前包已用同证书覆盖安装手机，用户数据保留；真机基础测速、证据与范围见 [真机记录](ANDROID_PHONE_PERFORMANCE_2026-11-03.md)。
+
+发布入口：[Android v0.12.4.1](https://github.com/Leskior/UtaiSynthesizerMobile/releases/tag/android-v0.12.4.1)，变更与附件见 [版本说明](releases/v0.12.4.1.md)。构建日志保存在工作区 `_rt/android-0.12.4.1-progress-release-build.log`。以下 0.12.4 为上次发布的历史记录。
+
 ## 2026-11-02 构建与验收
 
 正式产物：`releases/UtaiSynthesizer-0.12.4-arm64-v8a-release.apk`，包名 `com.utaisynthesizer.app`，0.12.4 / versionCode 12004，minSdk 24、targetSdk 36，唯一 ABI 为 arm64-v8a。

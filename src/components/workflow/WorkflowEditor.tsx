@@ -937,6 +937,11 @@ export function WorkflowEditor({ segmentId, onClose, style }: Props) {
   const onNodeClick: NodeMouseHandler = useCallback(
     (_e, node) => {
       closeMenus();
+      // A tap on the node header exposes the same actions as a right click.
+      if (((_e.nativeEvent as PointerEvent).pointerType === "touch" || window.matchMedia("(any-pointer: coarse)").matches) &&
+          !(_e.target as HTMLElement).closest("button,input,select,textarea,.nodrag,.react-flow__handle")) {
+        onNodeContextMenu(_e, node);
+      }
       if (node.type !== "audioOutput") return;
       const trackId = segTrackIdRef.current;
       if (!trackId) return;
@@ -947,7 +952,7 @@ export function WorkflowEditor({ segmentId, onClose, style }: Props) {
       if (!track.expanded) ps.toggleTrackExpanded(trackId);
       useAppStore.getState().selectLane(trackId, segmentId, node.id, 0);
     },
-    [closeMenus, segmentId],
+    [closeMenus, segmentId, onNodeContextMenu],
   );
 
   useEffect(() => {
@@ -1011,6 +1016,7 @@ export function WorkflowEditor({ segmentId, onClose, style }: Props) {
             onNodeDragStop={onNodeDragStop}
             onNodeContextMenu={onNodeContextMenu}
             onEdgeContextMenu={onEdgeContextMenu}
+            onEdgeClick={onEdgeContextMenu}
             onBeforeDelete={onBeforeDelete}
             onPaneClick={closeMenus}
             onNodeClick={onNodeClick}
