@@ -1,0 +1,66 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['ios/ipa-build']
+    paths:
+      - '.github/workflows/ios-ipa.yml'
+      - 'src-tauri/**'
+      - 'src/**'
+      - 'package*.json'
+      - 'scripts/ios/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Prepare build tools
+        run: |
+          xcodebuild -version
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-ios
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+      - run: npm ci
+      - run: npm run build
+      - name: Prepare ONNX Runtime
+        run: bash scripts/ios/prepare-ort.sh
+      - name: Build unsigned device IPA
+        env:
+          CI: 'true'
+          CARGO_PROFILE_RELEASE_LTO: 'thin'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+        run: |
+          npm run tauri -- ios init --ci --skip-targets-install
+          npm run tauri -- ios build --target aarch64 --no-sign --ci
+      - name: Verify and collect IPA
+        run: |
+          ipa=$(find src-tauri/gen/apple -type f -name '*.ipa' -print -quit)
+          test -n "$ipa"
+          mkdir -p ipa-output
+          cp "$ipa" ipa-output/UtaiSynthesizer-ios-arm64-unsigned.ipa
+          python3 scripts/ios/verify-ipa.py ipa-output/UtaiSynthesizer-ios-arm64-unsigned.ipa
+          cd ipa-output
+          shasum -a 256 *.ipa > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UtaiSynthesizer-ios-arm64-unsigned
+          path: ipa-output/
+          if-no-files-found: error
+          retention-days: 30

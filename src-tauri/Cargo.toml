@@ -14,9 +14,8 @@ license = "AGPL-3.0-only"
 
 [lib]
 name = "utai_lib"
-# Android loads the cdylib; the desktop executable links the Rust library.
-# No iOS target is maintained here, so avoid the unused multi-GB static archive.
-crate-type = ["lib", "cdylib"]
+# The iOS Xcode project links the Rust static library; Android loads the cdylib.
+crate-type = ["lib", "cdylib", "staticlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

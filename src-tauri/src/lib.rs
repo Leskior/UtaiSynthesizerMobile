@@ -42,7 +42,7 @@ include!(concat!(env!("OUT_DIR"), "/utai_dict_embed.rs"));
 /// Content-hash compare, same predicate `sync_bundled_dictionaries` uses — a stale or
 /// absent file is refreshed, an identical one is left alone (18 MB of TSVs, once per boot).
 /// Never fails the boot: a write error is logged and the caller carries on.
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 pub fn provision_bundled_dictionaries(app_dir: &std::path::Path) {
     let dst_dir = app_dir.join("data").join("dictionaries");
     if UTAI_DICT_FILES.is_empty() {
@@ -842,6 +842,21 @@ pub(crate) fn ort_tag_is_cuda(tag: Option<&str>) -> bool {
 /// Find and initialize the ORT runtime DLL.
 /// Picks CUDA or DirectML DLL based on user's saved device preference.
 /// pub so out-of-app harnesses (integration tests) can reuse the exact app init path.
+#[cfg(target_os = "ios")]
+pub fn init_ort_runtime(_app_dir: &std::path::Path) {
+    unsafe extern "C" {
+        fn OrtGetApiBase() -> *const ort::sys::OrtApiBase;
+    }
+    // The static device library supplies this table before the dynamic loader is used.
+    let base = unsafe { OrtGetApiBase().as_ref() }.expect("ONNX Runtime API base is missing");
+    let api = unsafe { (base.GetApi)(ort::sys::ORT_API_VERSION).as_ref() }
+        .expect("Incompatible iOS ONNX Runtime API");
+    ort::set_api(api.clone());
+    ort::init().commit();
+    let _ = ORT_LOADED_BUILD.set("ios (static ONNX Runtime)".to_string());
+}
+
+#[cfg(not(target_os = "ios"))]
 pub fn init_ort_runtime(app_dir: &std::path::Path) {
     // [utai-android] ort: on Android the runtime ships as libonnxruntime.so inside the APK's
     // nativeLibraryDir and the dynamic loader resolves it by soname -- there is no app_dir-relative
@@ -1266,6 +1281,16 @@ pub fn window_state_flags() -> tauri_plugin_window_state::StateFlags {
 /// final fallback is the exe dir — NOT the CWD — so the data/models root can never silently move
 /// with whatever directory the app happened to be launched from.
 fn resolve_app_dir() -> std::path::PathBuf {
+    #[cfg(target_os = "ios")]
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(container) = executable.parent().and_then(std::path::Path::parent) {
+            // The bundle itself is read-only. Tauri's data container is selected during setup.
+            if let Some(home) = std::env::var_os("HOME") {
+                return std::path::PathBuf::from(home).join("Library/Application Support/UtaiSynthesizer");
+            }
+            return container.join("Library/Application Support/UtaiSynthesizer");
+        }
+    }
     let has_converter = |d: &std::path::Path| d.join("converter").join("convert.py").exists();
 
     // Dev builds pin to the repo root (compile-time known). S64: bundle.resources now copies
@@ -1699,7 +1724,7 @@ pub fn run() {
             // `Box::leak`s it for the process lifetime, so a background sync could race the first
             // render and pin a stale one. No-op on a default install (same directory) and in dev.
             // [utai-android-dicts] Android: the desktop bundle.resources step does not exist here.
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         provision_bundled_dictionaries(&app_dir_early);
         commands::settings::sync_bundled_dictionaries(&app_dir_early, &data_dir);
             let cache_dir = data_dir.join("cache");
@@ -1939,9 +1964,10 @@ pub fn run() {
                     // supported field to read. Inject the flag before any page script runs.
                     let url = tauri::WebviewUrl::App("index.html".into());
 
-                    match tauri::WebviewWindowBuilder::new(app, "main", url)
-                        .initialization_script("window.__UTAI_ANDROID__ = true;")
-                        .build()
+                    let window = tauri::WebviewWindowBuilder::new(app, "main", url);
+                    #[cfg(target_os = "android")]
+                    let window = window.initialization_script("window.__UTAI_ANDROID__ = true;");
+                    match window.build()
                     {
                         Ok(_) => eprintln!("[utai-boot] mobile webview window created"),
                         Err(e) => eprintln!("[utai-boot] mobile webview create failed: {e}"),

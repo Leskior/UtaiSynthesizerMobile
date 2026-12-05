@@ -46,7 +46,7 @@ try {
     Push-Location (Join-Path $repoRoot 'src-tauri')
     try {
         # Modern arm64 phones can use 16 KB pages. NDK 27 otherwise links Rust at 4 KB.
-        $cargoArgs = @('rustc', '--locked', '--lib', '--target', 'aarch64-linux-android', '--features', 'custom-protocol')
+        $cargoArgs = @('rustc', '--locked', '--lib', '--crate-type', 'cdylib', '--target', 'aarch64-linux-android', '--features', 'custom-protocol')
         if ($Configuration -eq 'Release') { $cargoArgs += '--release' }
         # Release already strips symbols via Cargo.toml; keep its cached compiler arguments stable.
         $rustcArgs = @('-C', 'link-arg=-Wl,-z,max-page-size=16384')
