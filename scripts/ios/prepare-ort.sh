@@ -29,7 +29,7 @@ with lzma.open(archive, format=lzma.FORMAT_RAW,
             raise SystemExit("Device archive does not contain libonnxruntime.a")
 PY
 library="$root/onnxruntime-device"
-lipo -verify_arch arm64 "$library"
+lipo "$library" -verify_arch arm64
 mkdir "$root/lib"
 cp "$library" "$root/lib/libutai_onnxruntime.a"
 ar -t "$root/lib/libutai_onnxruntime.a" >/dev/null
