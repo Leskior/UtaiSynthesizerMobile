@@ -30,7 +30,8 @@ with lzma.open(archive, format=lzma.FORMAT_RAW,
 PY
 library="$root/onnxruntime-device"
 lipo "$library" -verify_arch arm64
-mkdir "$root/lib"
-cp "$library" "$root/lib/libutai_onnxruntime.a"
-ar -t "$root/lib/libutai_onnxruntime.a" >/dev/null
-printf 'UTAI_IOS_ORT_LIB_DIR=%s\n' "$root/lib" >> "$GITHUB_ENV"
+ar -t "$library" >/dev/null
+# The Xcode build phase gets its own environment from Tauri.
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+mkdir -p "$repo/src-tauri/.ios-native"
+cp "$library" "$repo/src-tauri/.ios-native/libutai_onnxruntime.a"

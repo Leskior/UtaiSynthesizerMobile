@@ -41,6 +41,14 @@ jobs:
       - run: npm run build
       - name: Prepare ONNX Runtime
         run: bash scripts/ios/prepare-ort.sh
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ios-arm64-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}-v1
+          restore-keys: ios-arm64-${{ runner.os }}-
       - name: Build unsigned device IPA
         env:
           CI: 'true'

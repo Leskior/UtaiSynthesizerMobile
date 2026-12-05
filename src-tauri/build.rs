@@ -3,12 +3,9 @@ mod version_format;
 
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
-        println!("cargo:rerun-if-env-changed=UTAI_IOS_ORT_LIB_DIR");
-        let dir = std::env::var_os("UTAI_IOS_ORT_LIB_DIR")
-            .map(std::path::PathBuf::from)
-            .expect("Set UTAI_IOS_ORT_LIB_DIR to the iOS ONNX Runtime archive directory");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".ios-native");
         let archive = dir.join("libutai_onnxruntime.a");
-        assert!(archive.is_file(), "Missing {}", archive.display());
+        assert!(archive.is_file(), "Missing {}. Run scripts/ios/prepare-ort.sh first.", archive.display());
         println!("cargo:rerun-if-changed={}", archive.display());
         println!("cargo:rustc-link-search=native={}", dir.display());
         println!("cargo:rustc-link-lib=static=utai_onnxruntime");
