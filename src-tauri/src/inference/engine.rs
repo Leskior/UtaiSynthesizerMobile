@@ -1350,6 +1350,7 @@ fn ort_determinism(
 /// the next start builds every session with that chain.
 ///
 /// Precedence: `UTAI_ANDROID_EP` (if set) > the share file > `auto`.
+#[cfg(target_os = "android")]
 fn android_ep_mode() -> String {
     static DEVICE_ABI: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let abi = DEVICE_ABI.get_or_init(|| {
@@ -1382,6 +1383,7 @@ fn android_ep_mode() -> String {
 /// "the EP registered but had nothing to do" from "the library never shipped it"
 /// — without it, a chain that silently degraded to CPU is indistinguishable from
 /// a chain that simply found no eligible nodes.
+#[cfg(target_os = "android")]
 fn log_android_ep_availability() {
     use std::sync::atomic::{AtomicBool, Ordering};
     static LOGGED: AtomicBool = AtomicBool::new(false);
@@ -1408,6 +1410,7 @@ fn log_android_ep_availability() {
     );
 }
 
+#[cfg(target_os = "android")]
 fn android_ep_chain() -> Vec<ort::ep::ExecutionProviderDispatch> {
     let mode = android_ep_mode();
     log_android_ep_availability();
