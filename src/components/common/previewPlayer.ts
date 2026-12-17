@@ -1,3 +1,5 @@
+import { createPlaybackContext, createPlaybackEnvelope, releasePlaybackSource, type PlaybackEnvelope } from "../../lib/audio/playbackEnvelope";
+
 /** Single-file preview player (extracted from TrainingPage in S41 so the
  *  audition rows can share it): one AudioContext, decodes into ITS OWN buffer
  *  (not the DAW's shared loadedBuffers cache — a preview must not pin decoded
@@ -14,7 +16,7 @@
  */
 export class PreviewPlayer {
   private ctx: AudioContext | null = null;
-  private src: AudioBufferSourceNode | null = null;
+  private active: { source: AudioBufferSourceNode; envelope: PlaybackEnvelope } | null = null;
   private buffer: AudioBuffer | null = null;
   private startedAt = 0; // ctx time when the current source started
   private offset = 0; // seconds into the buffer at startedAt
@@ -24,7 +26,7 @@ export class PreviewPlayer {
   onEnd: (() => void) | null = null;
 
   private ensureCtx(): AudioContext {
-    if (!this.ctx) this.ctx = new AudioContext();
+    if (!this.ctx) this.ctx = createPlaybackContext();
     if (this.ctx.state === "suspended") void this.ctx.resume();
     return this.ctx;
   }
@@ -41,39 +43,36 @@ export class PreviewPlayer {
   }
 
   get position(): number {
-    if (!this.ctx || this.paused || !this.src) return this.offset;
+    if (!this.ctx || this.paused || !this.active) return this.offset;
     return Math.min(this.duration, this.offset + (this.ctx.currentTime - this.startedAt));
   }
 
   private startSource(offsetSec: number) {
     const ctx = this.ensureCtx();
     this.stopSource();
-    const src = ctx.createBufferSource();
-    src.buffer = this.buffer;
-    src.connect(ctx.destination);
+    const source = ctx.createBufferSource();
+    source.buffer = this.buffer;
+    const now = ctx.currentTime;
+    const envelope = createPlaybackEnvelope(ctx, now, Math.max(0, this.duration - offsetSec));
+    source.connect(envelope.node).connect(ctx.destination);
     const mySeq = ++this.seq;
-    src.onended = () => {
+    source.onended = () => {
       if (mySeq !== this.seq) return; // stopped for seek/pause/switch, not a real end
       this.path = null;
       this.onEnd?.();
     };
     this.offset = offsetSec;
-    this.startedAt = ctx.currentTime;
-    src.start(0, offsetSec);
-    this.src = src;
+    this.startedAt = now;
+    source.start(now, offsetSec);
+    this.active = { source, envelope };
     this.paused = false;
   }
 
   private stopSource() {
     this.seq++; // invalidate the outgoing source's onended
-    if (this.src) {
-      try {
-        this.src.stop();
-      } catch {
-        /* already stopped */
-      }
-      this.src = null;
-    }
+    const active = this.active;
+    this.active = null;
+    if (active) releasePlaybackSource(active.source, active.envelope);
   }
 
   async play(path: string, buffer: AudioBuffer) {
@@ -83,7 +82,7 @@ export class PreviewPlayer {
   }
 
   pause() {
-    if (!this.src || this.paused) return;
+    if (!this.active || this.paused) return;
     this.offset = this.position;
     this.stopSource();
     this.paused = true;

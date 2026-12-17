@@ -47,6 +47,8 @@ pub struct OnnxEngine {
     /// that outlasts the idle window (it's only refreshed between calls) — the sweeper skips while
     /// this is non-zero.
     in_flight: AtomicUsize,
+    #[cfg(target_os = "android")]
+    rvc_acceleration: Mutex<super::rvc_accel::Cache>,
 }
 
 /// RAII guard for `in_flight` — decrements on drop so `run()`'s error paths count down too, and
@@ -493,6 +495,8 @@ impl OnnxEngine {
             clock: AtomicU64::new(0),
             last_activity: Mutex::new(Instant::now()),
             in_flight: AtomicUsize::new(0),
+            #[cfg(target_os = "android")]
+            rvc_acceleration: Mutex::new(super::rvc_accel::Cache::default()),
         }
     }
 
@@ -831,6 +835,8 @@ impl OnnxEngine {
 
     /// Drop all cached sessions (frees their memory). Safe to call between runs.
     pub fn clear_sessions(&self) {
+        #[cfg(target_os = "android")]
+        { *self.rvc_acceleration.lock() = Default::default(); }
         let taken = std::mem::take(&mut *self.sessions.write());
         let n = taken.len();
         drop(taken); // teardown outside the sessions lock
@@ -861,6 +867,12 @@ impl OnnxEngine {
             }
             std::mem::take(&mut *sessions) // keep `paths` so run() can reload-on-miss
         };
+        #[cfg(target_os = "android")]
+        if let Some(mut cache) = self.rvc_acceleration.try_lock() {
+            if self.in_flight.load(Ordering::Relaxed) == 0 && self.last_activity.lock().elapsed() >= idle {
+                *cache = Default::default();
+            }
+        }
         let n = taken.len();
         if n == 0 {
             return 0;
@@ -868,6 +880,36 @@ impl OnnxEngine {
         drop(taken); // teardown outside the sessions lock
         tracing::info!("Idle — released {} cached ONNX session(s) to free GPU memory", n);
         n
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn try_rvc_acceleration(
+        &self,
+        session_id: &str,
+        frames: usize,
+        score_tail: Option<usize>,
+        inputs: &[(&str, InputTensor)],
+    ) -> Option<Vec<f32>> {
+        use super::rvc_accel::{Key, Mode};
+        let prefs = super::android_runtime::snapshot();
+        let mode = if score_tail.is_some() {
+            if !prefs.rvc_score.enabled() {
+                return None;
+            }
+            Mode::Score(prefs.rvc_score)
+        } else {
+            Mode::from_switches(prefs.rvc_local_static, prefs.rvc_hot_int8)?
+        };
+        let ep = android_ep_mode();
+        if !(ep == "auto" || ep.contains("xnn")) {
+            return None;
+        }
+        let path = self.paths.read().get(session_id)?.path.clone();
+        let key = Key::new(&path, frames, super::android_runtime::thread_count()?, mode, score_tail)?;
+        *self.last_activity.lock() = Instant::now();
+        self.in_flight.fetch_add(1, Ordering::Relaxed);
+        let _in_flight = InFlightGuard(self);
+        self.rvc_acceleration.lock().run(key, inputs, frames, score_tail)
     }
 
     /// f32-only convenience wrapper over `run_typed` — every voice/aux model returns f32

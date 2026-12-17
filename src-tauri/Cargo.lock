@@ -5296,7 +5296,7 @@ dependencies = [
 
 [[package]]
 name = "utai"
-version = "0.12.4+android.1"
+version = "0.12.4+android.3"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",

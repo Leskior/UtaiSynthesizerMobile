@@ -88,6 +88,7 @@ export async function runAudioExport(
   // 2. Offline mixdown — read FRESH state (the bakes just deposited; tempo may not change mid-dialog,
   //    but the same fresh-read discipline as Toolbar's post-render play costs nothing).
   const st = useProjectStore.getState();
+  if (collectDirtyVocals(st.tempo).length > 0) throw new Error("EXPORT_VOCALS_FAILED");
   onPhase({ kind: "mix", frac: 0 });
   let mix;
   try {

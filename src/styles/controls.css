@@ -1,0 +1,253 @@
+/* Arrangement transport and piano-roll controls use the same touch feedback. */
+:is(.studio-transport, .studio-vocal-controls, .vocal-tools, .studio-control-sheet) button {
+  touch-action: manipulation;
+  border-radius: 11px;
+  transition: background-color .16s, color .16s, border-color .16s, transform .12s;
+}
+:is(.studio-transport, .studio-vocal-controls, .vocal-tools, .studio-control-sheet) button:enabled:active {
+  transform: scale(.96);
+}
+:is(.studio-transport, .studio-vocal-controls, .vocal-tools, .studio-control-sheet) :is(button, input):focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+.studio-transport .transport-btn, .studio-transport .studio-tools .chrome-icon {
+  width: 44px;
+  height: 44px;
+  gap: 5px;
+  flex: none;
+}
+.studio-transport .transport-btn.play, .studio-vocal-controls .vocal-listen {
+  background: color-mix(in srgb, var(--color-success) 13%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--color-success) 48%, var(--border-default));
+  color: var(--color-success);
+  font-weight: 600;
+}
+.studio-transport .transport-btn.play.rendering, .studio-vocal-controls .vocal-listen.is-playing {
+  color: var(--accent-primary);
+  border-color: var(--accent-primary-dim);
+  background: var(--accent-primary-glow);
+}
+.control-stop { width: 12px; height: 12px; border-radius: 2px; background: currentColor; flex: none; }
+.control-wait {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: studio-turn .8s linear infinite;
+}
+@keyframes studio-turn { to { transform: rotate(360deg); } }
+.studio-transport .studio-secondary-tools { display: inline-flex; }
+.studio-transport .studio-tools button > span, .transport-caption { display: none; }
+.studio-transport .tempo-input { border-radius: 10px; padding: 0 3px; }
+.studio-transport .position-display { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.app-shell[data-layout=tablet] .studio-transport .toolbar-label { display: none; }
+.app-shell[data-layout=tablet] .studio-transport { gap: 6px; padding-inline: 8px; }
+@media (max-width: 680px) {
+  .app-shell[data-layout=tablet] .studio-transport .time-sig { display: none; }
+}
+.control-status .gesture-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.control-status.is-busy .gesture-hint { color: var(--accent-primary); }
+.control-status .status-project { white-space: nowrap; flex: none; font-size: 12px; }
+.studio-control-sheet .control-edit-pair, .note-command-sheet .sheet-menu-items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.studio-control-sheet .control-edit-pair { margin: 8px 0 14px; }
+.studio-control-sheet .control-edit-pair button, .note-command-sheet .sheet-menu-items button {
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  text-align: center;
+  justify-content: center;
+  overflow-wrap: anywhere;
+}
+.studio-control-sheet .control-delete:enabled { color: var(--color-error); }
+.studio-control-sheet .sheet-meter input[type=range] { min-width: 0; flex: 1; height: 44px; }
+.studio-control-sheet .sheet-tabs button { display: flex; gap: 6px; align-items: center; justify-content: center; }
+.studio-control-sheet .sheet-grid-options button { min-height: 44px; }
+
+/* The BPM label and value share a single touch target in the compact transport. */
+.app-shell[data-layout=phone] .toolbar.studio-transport {
+  padding: 4px 6px;
+  min-width: 0;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.app-shell[data-layout=phone] .studio-transport .tempo-section { position: relative; }
+.app-shell[data-layout=phone] .studio-transport .tempo-section .toolbar-label {
+  display: block;
+  position: absolute;
+  top: 4px;
+  inset-inline: 0;
+  text-align: center;
+  font-size: 10px;
+  line-height: 12px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+.app-shell[data-layout=phone] .toolbar.studio-transport .tempo-input {
+  height: 44px;
+  width: 48px;
+  padding-top: 12px;
+  font-size: 14px;
+}
+.app-shell[data-layout=phone] .studio-transport .position-section {
+  min-width: 0;
+  flex: 1;
+  justify-content: center;
+}
+.app-shell[data-layout=phone] .studio-transport .position-display {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+.app-shell[data-layout=phone] .studio-transport :is(.studio-secondary-tools,.studio-add,.play) {
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  line-height: 12px;
+}
+.app-shell[data-layout=phone] .studio-transport :is(.studio-tools button > span,.transport-caption) { display: inline; }
+.app-shell[data-layout=phone] .studio-transport .transport-btn.play { width: 56px; }
+.app-shell[data-layout=phone] .workspace-status.control-status { padding-block: 0; font-size: 11px; }
+.single-pane[data-view=editor] .control-status:not(.is-busy) { display: none; }
+
+/* The preview stays actionable while the next vocal block renders. */
+.studio-vocal-controls .vocal-icon-btn, .studio-vocal-controls .mobile-vocal-render {
+  gap: 5px;
+  padding: 0 6px;
+  width: auto;
+  min-width: 40px;
+  min-height: 40px;
+  color: var(--text-secondary);
+}
+.studio-vocal-controls .vocal-icon-btn.vocal-listen { color: var(--color-success); }
+.studio-vocal-controls .vocal-icon-btn.vocal-listen.is-playing { color: var(--accent-primary); }
+.studio-vocal-controls .mobile-vocal-render {
+  color: var(--accent-primary);
+  border-color: var(--accent-primary-dim);
+  background: var(--accent-primary-glow);
+}
+.studio-vocal-controls .mobile-vocal-render.is-ready:enabled { color: var(--color-success); }
+.studio-vocal-controls .mobile-vocal-render:disabled { opacity: 1; }
+.studio-vocal-controls .vocal-listen:disabled { opacity: .46; }
+.studio-vocal-controls .vocal-listen[aria-busy=true] .control-stop { animation: studio-wait 1s ease-in-out infinite alternate; }
+@keyframes studio-wait { to { opacity: .4; } }
+.vocal-tools .vocal-tool { flex: none; }
+.tool-caption, .studio-vocal-controls .vocal-close span { display: none; }
+.app-shell[data-layout=phone] .vocal-editor-header.studio-vocal-controls {
+  display: grid;
+  grid-template-columns: minmax(44px,1.15fr) minmax(54px,1.35fr) repeat(4,minmax(40px,1fr));
+  gap: 4px;
+  padding: 4px 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.app-shell[data-layout=phone] .studio-vocal-controls > :is(.vocal-icon-btn,.vocal-inspector-toggle,.mobile-vocal-render) {
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  width: 100%;
+  height: 44px;
+  padding: 1px;
+  font-size: 10px;
+  line-height: 12px;
+  white-space: nowrap;
+}
+.app-shell[data-layout=phone] .studio-vocal-controls .vocal-close span { display: inline; }
+.app-shell[data-layout=phone] .studio-vocal-controls .mobile-vocal-render span[role=status] {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.app-shell[data-layout=phone] .studio-vocal-controls .vocal-lane-ctl {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  max-width: none;
+  padding: 0;
+}
+.app-shell[data-layout=phone] .studio-vocal-controls .vocal-lane-ctl, .studio-control-sheet .vocal-lane-ctl {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 4px;
+}
+.app-shell[data-layout=phone] .studio-vocal-controls .vocal-lane-ctl .vocal-grid-btn, .studio-control-sheet .vocal-lane-ctl .vocal-grid-btn {
+  min-height: 40px;
+  min-width: 0;
+  width: 100%;
+  padding: 0 2px;
+  font-size: 12px;
+}
+:is(.studio-vocal-controls,.studio-control-sheet) .vocal-lane-ctl .vocal-grid-btn:not(.active) { color: var(--text-secondary); }
+.app-shell[data-layout=phone] .vocal-tools {
+  flex: 0 0 55px;
+  gap: 4px;
+  padding: 4px;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.app-shell[data-layout=phone] .vocal-tools .vocal-tool {
+  flex-direction: column;
+  width: 46px;
+  height: 46px;
+  gap: 3px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.app-shell[data-layout=phone] .tool-caption { display: inline; line-height: 12px; }
+.app-shell[data-layout=phone] .vocal-tools .vocal-tool.active { color: var(--accent-primary); }
+.app-shell[data-layout=phone] .vocal-tools .vocal-tool-delete.active { color: var(--color-error); }
+
+@media (max-width: 359px) and (orientation: landscape) {
+  .app-shell[data-layout=phone] .vocal-editor-header.studio-vocal-controls {
+    padding-inline: 3px;
+    gap: 2px;
+    grid-template-columns: repeat(6,minmax(38px,1fr));
+  }
+  .app-shell[data-layout=phone] .toolbar.studio-transport { padding-inline: 3px; gap: 2px; }
+  .app-shell[data-layout=phone] .studio-transport .position-section { display: none; }
+}
+
+@media (min-width: 512px) {
+  .app-shell[data-layout=phone] .studio-transport .studio-tools button:not(.studio-zoom),
+  .app-shell[data-layout=phone] .studio-transport .transport-btn.play {
+    width: auto;
+    min-width: 76px;
+    padding-inline: 9px;
+    flex-direction: row;
+    gap: 6px;
+    font-size: 12px;
+  }
+}
+@media (min-width: 610px) {
+  .app-shell[data-layout=phone] .studio-vocal-controls > :is(.vocal-icon-btn,.vocal-inspector-toggle,.mobile-vocal-render) {
+    flex-direction: row;
+    font-size: 12px;
+    gap: 5px;
+  }
+}
+@media (max-height: 499px) {
+  .app-shell[data-layout=phone] .toolbar.studio-transport { padding-block: 2px; }
+  .app-shell[data-layout=phone] .vocal-editor-header.studio-vocal-controls { padding-block: 2px; }
+  .app-shell[data-layout=phone] .vocal-tools { gap: 2px; padding-block: 2px; }
+  .app-shell[data-layout=phone] .vocal-tools .vocal-tool { height: 42px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.studio-transport, .studio-vocal-controls, .vocal-tools, .studio-control-sheet) button,
+  .studio-transport .transport-btn.play:is(.rendering,.preparing),
+  .studio-vocal-controls .vocal-listen[aria-busy=true] .control-stop, .control-wait {
+    animation: none;
+    transition: none;
+  }
+  :is(.studio-transport, .studio-vocal-controls, .vocal-tools, .studio-control-sheet) button:enabled:active { transform: none; }
+}

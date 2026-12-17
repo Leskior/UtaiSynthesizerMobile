@@ -165,7 +165,7 @@ export async function openProjectFile(): Promise<void> {
     if (!(await confirmDiscardIfDirty())) return;
     const sel = await openSource({
       title: t("project.openTitle"),
-      filters: [{ name: "UtaiSynthesizer Project", extensions: ["usp"] }],
+      filters: [{ name: "UtaiSynthesizerMobile Project", extensions: ["usp"] }],
       preserveUri: true,
     });
     if (!sel) return;
@@ -244,7 +244,7 @@ export async function saveProjectFileAs(): Promise<boolean> {
     const uspPath = await saveTarget({
       title: t("project.saveAsTitle"),
       defaultName: `${name}.usp`,
-      filters: [{ name: "UtaiSynthesizer Project", extensions: ["usp"] }],
+      filters: [{ name: "UtaiSynthesizerMobile Project", extensions: ["usp"] }],
     });
     if (!uspPath) return false;
     return await writeArchive(uspPath, true);

@@ -4,20 +4,22 @@
 // undo is Route-A timeline-native (vocal fields are already in meaningfulSig; the editor just claims the
 // pane so Ctrl+Z/Delete route correctly). Tools: Arrow / Pen / Delete functional this phase; Pitch shows
 // the baseline f0 line (full pitch editing = Phase 5). One-position-one-note truncation runs at commit.
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 import { invoke } from "../../lib/invoke";
 import { useProjectStore } from "../../store/project";
 import { useAppStore } from "../../store/app";
 import { useAudioStore } from "../../store/audio";
 import { useTranslation } from "react-i18next";
 import { PIXELS_PER_TICK, TICKS_PER_BEAT } from "../../lib/constants";
-import { msToTicks } from "../../lib/audio/laneOps";
+import { msToTicks, ticksToMs } from "../../lib/audio/laneOps";
 import { TimeAxis, formatBarBeat } from "../../lib/timeAxis";
 import * as playback from "../../lib/audio/playback";
 import { resolveOverlaps, DEFAULT_TRANSITION, isSilentLyric, splitLyricTokens, vocalTokens, type VocalTokens } from "../../lib/vocalNotes";
 import { DEFAULT_VOCAL_PARAMS } from "../../store/project";
 import { useVoiceModelStore } from "../../store/voice-models";
-import { renderVocalPart, vocalRenderErrorMessage, isVocalCancelError, preflightVocalModels, renderFrameTicks } from "../../lib/vocal/vocalRender";
+import { ensureDictionarySig, renderVocalPart, vocalRenderErrorMessage, isVocalCancelError, preflightVocalModels, renderFrameTicks, subscribeVocalBlocks, vocalBlockRevision, vocalBlocksForPart, vocalReadyRegions, vocalRenderSig, currentVocalBake } from "../../lib/vocal/vocalRender";
+import { VOCAL_FRAME_MS } from "../../lib/vocal/vocalBlocks";
+import { playVocalPreview } from "../../lib/vocal/vocalPreview";
 import { boundaryDraggableAfter, PHONE_SCALE_MAX, PHONE_SCALE_MIN, phonemeLaneRequest, phonemeLaneSig, redistributeConserving } from "../../lib/vocal/phonemeLane";
 import { maybeShowErrorModal } from "../../lib/errorDisplay";
 import { logToBackend } from "../../lib/log";
@@ -40,6 +42,7 @@ import { useWorkspaceLayout } from "../../lib/useWorkspaceLayout";
 import { useTouchCanvas, canvasMouse } from "../../lib/useTouchCanvas";
 import { Icon } from "../common/Icon";
 import { ActionSheet } from "../common/ActionSheet";
+import { useControlLabels } from "./controlLabels";
 
 type Tool = "hand" | "arrow" | "pen" | "pitch" | "delete";
 
@@ -136,6 +139,7 @@ interface Props {
 
 export function VocalEditor({ segmentId, onClose, style }: Props) {
   const { t } = useTranslation();
+  const labels = useControlLabels();
   const tracks = useProjectStore((s) => s.tracks);
   const tempo = useProjectStore((s) => s.tempo);
   const timeSignature = useProjectStore((s) => s.timeSignature);
@@ -167,6 +171,32 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
     return null;
   }, [tracks, segmentId]);
 
+  const voiceModels = useVoiceModelStore((state) => state.models);
+  const [dictionaryReady, setDictionaryReady] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void ensureDictionarySig().then(() => { if (active) setDictionaryReady(true); });
+    return () => { active = false; };
+  }, []);
+  const track = part && tracks.find((candidate) => candidate.id === part.trackId);
+  const blocks = useMemo(() => {
+    if (!dictionaryReady || !part || !track || !voiceModels[part.vocalParams.backend]) return [];
+    return vocalBlocksForPart(track, part.seg, tempo);
+  }, [dictionaryReady, part, tempo, track, voiceModels]);
+  const blockRevision = useSyncExternalStore(subscribeVocalBlocks, vocalBlockRevision);
+  const waveform = useMemo(() => {
+    if (!part || !track || !dictionaryReady) return [];
+    return vocalReadyRegions(track, part.seg, tempo, blocks);
+  }, [blocks, blockRevision, dictionaryReady, part, tempo, track]);
+  const waveformRef = useRef(waveform);
+  waveformRef.current = waveform;
+  const previewRegions = useMemo(() => {
+    if (!part || !track || !dictionaryReady) return [];
+    return vocalReadyRegions(track, part.seg, tempo, blocks, true);
+  }, [blocks, blockRevision, dictionaryReady, part, tempo, track]);
+  const previewRegionsRef = useRef(previewRegions);
+  previewRegionsRef.current = previewRegions;
+
   const layout = useWorkspaceLayout();
   const [tool, setTool] = useState<Tool>(() => layout.singlePane ? "hand" : "arrow");
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -177,6 +207,7 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
   const [laneParam, setLaneParam] = useState<LaneView>("loudness");
   const [maximized, setMaximized] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [waitingForVocal, setWaitingForVocal] = useState(false);
   // GLOBAL render flag (one vocal render at a time) — reactive so every editor's button disables together.
   const vocalRenderActive = useAppStore((s) => s.vocalRenderActive);
   const [lyricEdit, setLyricEdit] = useState<{ id: string; x: number; y: number; w: number; value: string } | null>(null);
@@ -252,19 +283,29 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
   // ② Render (Phase 6): build the score triples + Option-A f0 from the edited notes and invoke the Rust
   // score→singing render; the baked wav deposits as a processedOutputs overlay (plays back via the lane
   // path). The SVC voice/backend/transpose/speaker come from the track's vocalParams + voiceModel (sidebar).
-  const render = useCallback(async () => {
-    if (!part) return;
+  const render = useCallback(async (preferredFrame?: number) => {
+    if (!part) return false;
     // Resolve the live Track + Segment and delegate to the ONE shared render path (renderVocalPart) — the
     // SAME code the Play-time auto-render batch runs, so the manual button and auto-render can never drift.
     const track = useProjectStore.getState().tracks.find((tr) => tr.id === part.trackId);
     const seg = track?.segments.find((s) => s.id === segmentId);
-    if (!track || !seg) return;
+    if (!track || !seg) return false;
+    const renderTempo = useProjectStore.getState().tempo;
+    const signature = vocalRenderSig(track, seg, renderTempo);
     // S66: missing core models → the one-click dialog instead of a mid-render AUX_FILE_MISSING.
-    if (!(await preflightVocalModels())) return;
+    if (!(await preflightVocalModels())) return false;
     try {
-      await renderVocalPart(track, seg, tempoRef.current, t("vocalEditor.render.laneLabel"));
+      await renderVocalPart(track, seg, renderTempo, t("vocalEditor.render.laneLabel"), preferredFrame);
+      return true;
     } catch (e) {
-      if (isVocalCancelError(e)) return; // user cancelled — silent settle (payload-aware: OOV lyrics can't fake a cancel)
+      if (isVocalCancelError(e)) {
+        const live = useProjectStore.getState();
+        const liveTrack = live.tracks.find((candidate) => candidate.id === track.id);
+        const liveSeg = liveTrack?.segments.find((candidate) => candidate.id === segmentId);
+        // Preview retries when an edit supersedes the request while the decoder is running.
+        return preferredFrame !== undefined && !!liveTrack && !!liveSeg
+          && vocalRenderSig(liveTrack, liveSeg, live.tempo) !== signature;
+      }
       // Shared error→message mapping (vocalRenderErrorMessage) — the SAME one the Play-time auto-render
       // batch uses, so the two paths can never drift (§user: they must report identically).
       logToBackend("error", `Vocal render failed: ${String(e)}`);
@@ -272,8 +313,36 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
       if (!maybeShowErrorModal(e, display)) {
         useAppStore.getState().showToast(display, "error");
       }
+      return false;
     }
   }, [part, segmentId, t]);
+
+  const renderSignature = useMemo(() => track && part ? vocalRenderSig(track, part.seg, tempo) : null,
+    [track, part, tempo]);
+  const lastEdit = useRef<{ segmentId: string; signature: string | null; dirty: boolean } | undefined>(undefined);
+  useEffect(() => {
+    if (!dictionaryReady) return;
+    if (!lastEdit.current || lastEdit.current.segmentId !== segmentId) {
+      lastEdit.current = { segmentId, signature: renderSignature, dirty: false };
+      return;
+    }
+    const edit = lastEdit.current;
+    if (edit.signature !== renderSignature) {
+      edit.signature = renderSignature;
+      edit.dirty = true;
+    }
+    if (!edit.dirty || !track || !part || !blocks.length || vocalRenderActive || playing) return;
+    if (currentVocalBake(track, part.seg, tempo)) {
+      edit.dirty = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (useAppStore.getState().vocalRenderActive) return;
+      edit.dirty = false;
+      void render();
+    }, 550);
+    return () => window.clearTimeout(timer);
+  }, [blocks.length, dictionaryReady, part, playing, render, renderSignature, segmentId, tempo, track, vocalRenderActive]);
 
   // Load the installed voice models once when the editor opens — the sidebar's singer picker needs them
   // (otherwise the list stays empty until the Resource Manager is opened, which triggers the scan; §user).
@@ -324,7 +393,7 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
   // rAF-coalesced redraw + preview-playback rAF (scrubs the segment following evalF0Cents so you can HEAR
   // the smooth transitions / vibrato — placeholder tone, not the SVC voice, §9.7).
   const rafRef = useRef(0);
-  const playRafRef = useRef(0);
+  const previewStopRef = useRef<(() => void) | null>(null);
   const edgeRafRef = useRef(0); // marquee edge auto-scroll rAF
   const edgeScrollRef = useRef<() => void>(() => {});
   // S73e 底部滚动条:脱-React 画布的 scrollX 活在 viewRef,不触发 React 渲染——滚动条做成
@@ -348,47 +417,48 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
     requestRedraw();
   }, [requestRedraw]);
 
-  // ── preview playback: scrub the segment following the single evalF0Cents so you HEAR the smooth
-  //    transitions / vibrato / drawn pitchDev (placeholder tone, not the SVC voice, §9.7). ──
-  // Part-relative tick of the RUNNING pitch preview (drives the hollow ruler indicator);
-  // null = preview not playing. Ref, not state — it moves every frame.
   const previewPosRef = useRef<number | null>(null);
-  const stopPreviewPlay = useCallback(() => {
-    if (playRafRef.current) { cancelAnimationFrame(playRafRef.current); playRafRef.current = 0; }
-    playback.stopPreviewTone();
-    previewPosRef.current = null;
-    setPlaying(false);
-    requestRedraw(); // erase the ruler indicator
-  }, [requestRedraw]);
+  const stopPreviewPlay = useCallback(() => previewStopRef.current?.(), []);
   const startPreviewPlay = useCallback(() => {
-    if (!part) return;
-    if (playRafRef.current) { cancelAnimationFrame(playRafRef.current); playRafRef.current = 0; } // clear any orphan
-    // §user S68c: start from the TRANSPORT playhead when it sits inside this part — after each
-    // edit you'd otherwise wait for the scrub to crawl from bar 1 back to the spot you're tuning.
-    // Playhead outside the part ⇒ whole-part preview from the top (the old behavior). Snapshot at
-    // press: the preview stays independent of the main transport (which is never touched).
+    if (!part || !previewRegionsRef.current.length) return;
+    stopPreviewPlay();
     const rawRel = playheadTickRef.current - startRef.current;
     const startRel = rawRel > 0 && rawRel < durRef.current ? rawRel : 0;
-    const startMs = performance.now();
-    playback.playPreviewTone(centsToHz(6000), 0); // seed a sustained tone; retuned each frame
+    const positionMs = ticksToMs(startRel, tempoRef.current);
     setPlaying(true);
-    const tick = () => {
-      const rel = startRel + msToTicks(performance.now() - startMs, tempoRef.current);
-      if (rel > durRef.current) { stopPreviewPlay(); return; } // reached the segment end
-      // the preview tone goes near-silent over a rest/breath exactly as it does over a written gap.
-      const sorted = pitchChain(notesRef.current, tokensRef.current);
-      // Build opts PER-FRAME from the live refs so a sidebar edit to the TRACK-DEFAULT transition (or tempo)
-      // retunes the RUNNING preview immediately — else only the overlay updates and the audio stays stale
-      // until stop+replay (review finding E).
-      const opts = { tempo: tempoRef.current, defaultTransition: transitionRef.current };
-      const r = evalF0CentsAt(sorted, pitchDevRef.current, rel, opts);
-      playback.setPreviewToneHz(r.voiced ? centsToHz(r.cents) : 20); // rest → near-silent low freq
-      previewPosRef.current = rel;
-      requestRedraw(); // move the ruler indicator (rAF-coalesced with any other redraw)
-      playRafRef.current = requestAnimationFrame(tick);
-    };
-    playRafRef.current = requestAnimationFrame(tick);
-  }, [part, stopPreviewPlay, requestRedraw]);
+    previewStopRef.current = playVocalPreview(playback.getPreviewContext(), positionMs, {
+      regions: () => previewRegionsRef.current,
+      durationMs: () => ticksToMs(durRef.current, tempoRef.current),
+      readAudio: playback.loadAudioBuffer,
+      render: async (cursorMs) => {
+        if (useAppStore.getState().vocalRenderActive) {
+          return new Promise<boolean>((resolve) => {
+            const unsub = useAppStore.subscribe((state) => {
+              if (state.vocalRenderActive) return;
+              unsub();
+              resolve(!!previewStopRef.current);
+            });
+          });
+        }
+        return render(Math.floor(cursorMs / VOCAL_FRAME_MS));
+      },
+      position: (cursor, waiting) => {
+        const tick = msToTicks(cursor, tempoRef.current);
+        const moved = previewPosRef.current !== tick;
+        previewPosRef.current = tick;
+        setWaitingForVocal(waiting);
+        if (moved) requestRedraw();
+      },
+      finished: () => {
+        previewStopRef.current = null;
+        previewPosRef.current = null;
+        setPlaying(false);
+        setWaitingForVocal(false);
+        requestRedraw();
+      },
+      failed: (e) => useAppStore.getState().showToast(vocalRenderErrorMessage(e), "error"),
+    });
+  }, [part, render, stopPreviewPlay, requestRedraw]);
 
   // marquee edge auto-scroll (§9.4): while the cursor is held at a border during a marquee, scroll the view
   // and PIN the box's anchor to the content (its screen origin shifts opposite the scroll) so the box grows
@@ -632,7 +702,57 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
       ctx.globalAlpha = 1;
 
       // ── notes (from off-ref drag preview if a gesture is live, else the store) ──
-      const drawNotes = dragRef.current?.previewNotes?.() ?? notes;
+      const drag = dragRef.current;
+      const drawNotes = drag?.previewNotes?.() ?? notes;
+      const editing = (drag?.moved && (drag.kind === "move" || drag.kind === "resize" || drag.kind === "create"))
+        || drag?.paint || drag?.pointCurve || drag?.phoneWork;
+      const waveRegions = editing ? [] : waveformRef.current;
+      const msPerTick = ticksToMs(1, tempoRef.current);
+      const waveformBottom = noteBottom();
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(noteAreaX, RULER_H, Math.max(0, w - noteAreaX), Math.max(0, waveformBottom - RULER_H));
+      ctx.clip();
+      ctx.strokeStyle = col("--note-fill") || "#39c5bb";
+      ctx.lineWidth = 1;
+      for (const note of drawNotes) {
+        const noteLeft = noteAreaX + noteTickToX(note.tick, start, v);
+        const left = Math.max(noteAreaX, noteLeft);
+        const right = Math.min(w, noteAreaX + noteTickToX(note.tick + note.duration, start, v));
+        const halfHeight = Math.min(10, v.rowH * 0.38);
+        const center = Math.round(pitchToY(note.pitch, v) + v.rowH + halfHeight + 1) + 0.5;
+        if (right <= left || center + halfHeight < RULER_H || center - halfHeight >= waveformBottom) continue;
+        ctx.globalAlpha = 0.43;
+        ctx.beginPath();
+        ctx.moveTo(left, center);
+        ctx.lineTo(right, center);
+        ctx.stroke();
+        const midMs = (note.tick + note.duration / 2) * msPerTick;
+        const region = waveRegions.find((item) => item.startMs <= midMs && midMs < item.endMs);
+        const audio = region?.audio;
+        if (!audio || !audio.peaks.length || audio.durationMs <= 0 || oovRef.current.has(note.id)) continue;
+        const peaks = audio.peaks;
+        const peakRate = peaks.length / audio.durationMs;
+        const stemMs = (region.sourceOffsetMs ?? 0) + note.tick * msPerTick - region.startMs;
+        const binsPerPixel = (msPerTick * peakRate) / v.ppt;
+        ctx.globalAlpha = 0.8;
+        ctx.beginPath();
+        for (let x = Math.floor(left); x < right; x++) {
+          const from = (stemMs * peakRate) + (x - noteLeft) * binsPerPixel;
+          const to = from + binsPerPixel;
+          if (to <= 0 || from >= peaks.length) continue;
+          let peak = 0;
+          for (let i = Math.max(0, Math.floor(from)); i < Math.min(peaks.length, Math.ceil(to)); i++) {
+            peak = Math.max(peak, peaks[i] ?? 0);
+          }
+          const amplitude = Math.min(1, peak * (region.gain ?? 1)) * halfHeight;
+          if (amplitude < 0.5) continue;
+          ctx.moveTo(x + 0.5, center - amplitude);
+          ctx.lineTo(x + 0.5, center + amplitude);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
       ctx.font = `${Math.min(13, Math.max(9, v.rowH - 4))}px system-ui, sans-serif`;
       ctx.textBaseline = "middle";
       for (const n of drawNotes) {
@@ -1076,7 +1196,7 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
       if (dragRef.current?.kind === "ruler-seek") useAudioStore.getState().setSeeking(false);
       if (dragRef.current) { dragRef.current = null; requestRedraw(); }
       if (edgeRafRef.current) { cancelAnimationFrame(edgeRafRef.current); edgeRafRef.current = 0; }
-      if (playRafRef.current) { cancelAnimationFrame(playRafRef.current); playRafRef.current = 0; setPlaying(false); }
+      stopPreviewPlay();
       playback.stopPreviewTone();
     };
     window.addEventListener("blur", release);
@@ -1084,7 +1204,7 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
     return () => {
       window.removeEventListener("blur", release);
       document.removeEventListener("visibilitychange", release);
-      if (playRafRef.current) cancelAnimationFrame(playRafRef.current);
+      stopPreviewPlay();
       if (edgeRafRef.current) cancelAnimationFrame(edgeRafRef.current);
       playback.stopPreviewTone();
     };
@@ -1099,7 +1219,7 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
 
   // ② S58 OOV marking: async verdicts from the oovWatch watcher (app store) → ref + redraw (the draw
   // closure reads the ref — the standard三处同步: ref sync here + this dedicated redraw effect).
-  useEffect(() => { requestRedraw(); }, [oovIds, droppedIds, shortIds, aliasHintIds, requestRedraw]);
+  useEffect(() => { requestRedraw(); }, [oovIds, droppedIds, shortIds, aliasHintIds, waveform, requestRedraw]);
   // (laneParam/laneOpen repaints ride the draw-closure rebuild effect above — laneParam is in its dep
   // array and it ends in requestRedraw(); a second dedicated effect here would be a duplicate
   // invalidation path. S83 review #7.)
@@ -1488,9 +1608,12 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
 
   const onPointerMove = useCallback((e: React.PointerEvent) => {
     if (e.pointerType !== "mouse" && editPointerRef.current !== e.pointerId) return;
+    const d = dragRef.current;
+    const skipUnchangedDraw = e.pointerType !== "mouse" && !laneOpenRef.current;
+    // Pen drags change length only. Vertical touch motion with the lane closed has no visual change.
+    if (d?.kind === "create" && skipUnchangedDraw && e.clientX === d.curX) return;
     const p = localXY(e.clientX, e.clientY);
     mouseRef.current = p;
-    const d = dragRef.current;
     if (!d) {
       // hover cursor: a left-right resize affordance where grabbing would change a note's LENGTH (Arrow near
       // the tail / Pen anywhere on a note, §user). Delete keeps its CSS crosshair.
@@ -1636,8 +1759,11 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
         useProjectStore.getState().setPlayhead(Math.max(0, Math.round(xToTick(localXY(e.clientX, e.clientY).x - KEY_COL_W, viewRef.current))));
       } else if (d.kind === "create" && d.newNote) {
         const snap = snapTicks();
-        const end = Math.max(d.anchorRelTick + snap, snapEdge(relTickAt(e.clientX), snap)); // S87: min length = one cell in BOTH modes
-        d.newNote = { ...d.newNote, duration: Math.max(snap, end - d.anchorRelTick) };
+        const rel = xToNoteTick(p.x - KEY_COL_W, startRef.current, viewRef.current);
+        // Keep a one-cell minimum in both snap modes. Repaint only for a visible change on touch.
+        const duration = Math.max(snap, snapEdge(rel, snap) - d.anchorRelTick);
+        if (duration === d.newNote.duration && skipUnchangedDraw) return;
+        d.newNote = { ...d.newNote, duration };
       }
     }
     requestRedraw();
@@ -1895,7 +2021,7 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
       if (action) { e.preventDefault(); noteAction(action); }
       else if (e.key === "Escape") {
         // Cancel a live gesture / stop preview playback — MUST also stop the sustained tone (else it rings).
-        if (playRafRef.current) { cancelAnimationFrame(playRafRef.current); playRafRef.current = 0; playback.stopPreviewTone(); setPlaying(false); }
+        if (previewStopRef.current) stopPreviewPlay();
         else if (dragRef.current) { dragRef.current = null; playback.stopPreviewTone(); requestRedraw(); } else selectNotes([]);
       }
     };
@@ -2025,6 +2151,27 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
 
   if (!part) return null;
 
+  const compactLanes = layout.singlePane && !layout.portrait;
+  const previewTitle = playing ? t("vocalEditor.stop") : t("vocalEditor.preview");
+  const readyCount = waveform.filter(region => region.audio).length;
+  const allReady = waveform.length > 0 && readyCount === waveform.length;
+  const renderCaption = vocalRenderActive ? labels.busy : allReady ? labels.ready : labels.render;
+  const renderStatus = waitingForVocal ? labels.waiting : renderCaption;
+  const gridLabel = GRID_DIVS.find(g => g.div === gridDiv)?.key;
+  const lanes = (
+    <div className="vocal-lane-ctl" role="group" aria-label={labels.lanes}>
+      {([...LANE_PARAMS, { id: "phoneme", labelKey: "vocalEditor.lane.phoneme" }] as const).map(lp => {
+        const active = laneOpen && laneParam === lp.id;
+        return <button key={lp.id} aria-pressed={active}
+          className={`snap-toggle vocal-grid-btn${active ? " active" : ""}`}
+          onClick={() => {
+            if (active) setLaneOpen(false);
+            else { setLaneParam(lp.id); setLaneOpen(true); }
+            if (compactLanes) setGridOptionsOpen(false);
+          }}>{t(lp.labelKey)}</button>;
+      })}
+    </div>
+  );
   const TOOLS: { id: Tool; label: string; icon: ReactElement }[] = [
     { id: "hand", label: t("mobile.hand"), icon: <path d="M7 12V6a2 2 0 0 1 4 0v5-7a2 2 0 0 1 4 0v7-5a2 2 0 0 1 4 0v8c0 5-3 7-7 7-2 0-3-1-5-3l-3-4a2 2 0 0 1 3-2l2 2" fill="none" stroke="currentColor" strokeWidth="1.6" /> },
     { id: "arrow", label: t("vocalEditor.toolArrow"), icon: <path d="M5 3l14 8-6 1.5L10 19 8 12 5 3z" /> },
@@ -2040,36 +2187,30 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
       onPointerDownCapture={() => { setActivePane("vocal"); playback.getPreviewContext(); }}
       onFocusCapture={() => setActivePane("vocal")}
     >
-      <div className="vocal-editor-header">
+      <div className="vocal-editor-header studio-vocal-controls">
         <span className="vocal-editor-title">{part.trackName || t("vocalEditor.title")}</span>
-        {/* ② loudness / formant automation — two labels sitting DIRECTLY next to the track title (§user: no
-            "lane" jargon, no extra open step). Each is a self-toggle: click opens + selects that param's bottom
-            editor; click the active one again closes it; clicking the other switches param with it staying open. */}
-        <div className="vocal-lane-ctl">
-          {LANE_PARAMS.map((lp) => (
-            <button
-              key={lp.id}
-              className={`snap-toggle vocal-grid-btn${laneOpen && laneParam === lp.id ? " active" : ""}`}
-              onClick={() => {
-                if (laneOpen && laneParam === lp.id) setLaneOpen(false);
-                else { setLaneParam(lp.id); setLaneOpen(true); }
-              }}
-            >{t(lp.labelKey)}</button>
-          ))}
-          {/* S83: the read-only phoneme-timing view (same self-toggle contract as the numeric lanes) */}
-          <button
-            className={`snap-toggle vocal-grid-btn${laneOpen && laneParam === "phoneme" ? " active" : ""}`}
-            onClick={() => {
-              if (laneOpen && laneParam === "phoneme") setLaneOpen(false);
-              else { setLaneParam("phoneme"); setLaneOpen(true); }
-            }}
-          >{t("vocalEditor.lane.phoneme")}</button>
-        </div>
+        {!compactLanes && lanes}
         <div className="vocal-editor-header-spacer" />
-        <button className="vocal-inspector-toggle" aria-expanded={inspectorOpen} onClick={() => setInspectorOpen(!inspectorOpen)}><Icon name="settings" size={16} />{t("mobile.voiceParams")}</button>
-        <button className="vocal-icon-btn vocal-note-actions" aria-label={t("mobile.noteActions")} onClick={() => setNoteActionsOpen(true)}><Icon name="more" size={16} /></button>
-        <button className="vocal-icon-btn mobile-vocal-grid" aria-label={t("mobile.gridSettings")} onClick={() => setGridOptionsOpen(true)}><Icon name="editor" size={16} /></button>
-        <button className="mobile-vocal-render" disabled={vocalRenderActive} aria-label={t("vocalEditor.render.render")} onClick={() => void render()}><Icon name="audio" size={17} /></button>
+        <button className={`vocal-icon-btn vocal-listen${playing ? " is-playing" : ""}`}
+          title={previewTitle} aria-label={previewTitle} aria-busy={waitingForVocal}
+          disabled={!playing && !waveform.length} onClick={() => (playing ? stopPreviewPlay() : startPreviewPlay())}>
+          {playing ? <span className="control-stop" aria-hidden="true" /> : <span className="transport-icon icon-play" aria-hidden="true" />}
+          <span>{playing ? labels.stop : labels.preview}</span>
+        </button>
+        <button className={`mobile-vocal-render${allReady ? " is-ready" : ""}`} disabled={vocalRenderActive}
+          aria-label={`${t("vocalEditor.render.render")} · ${renderStatus}`} title={renderStatus} onClick={() => void render()}>
+          {vocalRenderActive || waitingForVocal ? <span className="control-wait" aria-hidden="true" /> : <Icon name="audio" size={17} />}
+          <span role="status">{vocalRenderActive && waveform.length > 1 ? `${readyCount}/${waveform.length}` : renderCaption}</span>
+        </button>
+        <button className="vocal-inspector-toggle" aria-label={t("mobile.voiceParams")} title={t("mobile.voiceParams")} aria-expanded={inspectorOpen} onClick={() => setInspectorOpen(!inspectorOpen)}>
+          <Icon name="settings" size={18} /><span>{labels.voice}</span>
+        </button>
+        <button className="vocal-icon-btn vocal-note-actions" aria-label={t("mobile.noteActions")} title={t("mobile.noteActions")} aria-haspopup="dialog" onClick={() => setNoteActionsOpen(true)}>
+          <Icon name="note" size={18} /><span>{labels.notes}</span>
+        </button>
+        <button className="vocal-icon-btn mobile-vocal-grid" title={t("mobile.gridSettings")} aria-label={`${t("mobile.gridSettings")} ${gridLabel}`} aria-haspopup="dialog" onClick={() => setGridOptionsOpen(true)}>
+          <Icon name="editor" size={17} /><span>{snapNotes ? gridLabel : labels.grid}</span>
+        </button>
         {/* S87 grid-snap ON/OFF. The 1/12 lines are drawn either way — with snapping off they are a
             REFERENCE, not a magnet, so an imported UTAU CVVC score (whose note starts are the author's
             hand-made preutterance offsets — 82.6% off-grid in Main.ust) stays editable without being
@@ -2078,6 +2219,7 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
           className={`snap-toggle${snapNotes ? " active" : ""}`}
           title={t("vocalEditor.snapNotesTip")}
           aria-label={t("vocalEditor.snapNotesTip")}
+          aria-pressed={snapNotes}
           onClick={toggleSnapNotes}
         >
           {/* magnet — the SAME glyph as the arrangement's clip-snap toggle (Toolbar.tsx) */}
@@ -2091,14 +2233,11 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
             <button key={g.div} className={`snap-toggle vocal-grid-btn${gridDiv === g.div ? " active" : ""}`} onClick={() => setGridDiv(g.div)}>{g.key}</button>
           ))}
         </div>
-        <button className="vocal-icon-btn" title={playing ? t("vocalEditor.stop") : t("vocalEditor.preview")} onClick={() => (playing ? stopPreviewPlay() : startPreviewPlay())}>
-          <svg viewBox="0 0 24 24" width="13" height="13"><path fill="currentColor" d={playing ? "M6 5h4v14H6zM14 5h4v14h-4z" : "M7 5l12 7-12 7z"} /></svg>
-        </button>
         <button className="vocal-icon-btn vocal-maximize" title={maximized ? t("vocalEditor.restore") : t("vocalEditor.maximize")} onClick={() => setMaximized((m) => !m)}>
           <svg viewBox="0 0 24 24" width="15" height="15"><path fill="currentColor" d={maximized ? "M8 8h8v8H8V8zM4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4z" : "M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM6 14v4h4v2H4v-6h2zm12 0h2v6h-6v-2h4v-4z"} /></svg>
         </button>
-        <button className="vocal-icon-btn" title={t("vocalEditor.close")} onClick={onClose}>
-          <svg viewBox="0 0 24 24" width="15" height="15"><path fill="none" d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" /></svg>
+        <button className="vocal-icon-btn vocal-close" title={t("vocalEditor.close")} aria-label={t("vocalEditor.close")} onClick={onClose}>
+          <Icon name="close" size={18} /><span>{labels.close}</span>
         </button>
       </div>
       <div className="vocal-editor-body">
@@ -2112,7 +2251,8 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
               aria-pressed={tool === tt.id}
               onClick={() => setTool(tt.id)}
             >
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">{tt.icon}</svg>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">{tt.icon}</svg>
+              <span className="tool-caption">{labels[tt.id]}</span>
             </button>
           ))}
         </div>
@@ -2173,24 +2313,29 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
           trackTransition={part.transition}
           vocalParams={part.vocalParams}
           voiceModel={part.voiceModel}
-          onRender={render}
+          onRender={() => { void render(); }}
           rendering={vocalRenderActive}
         />
         </div>
       </div>
-      {noteActionsOpen && <ActionSheet title={t("mobile.noteActions")} onClose={() => setNoteActionsOpen(false)}>
+      {noteActionsOpen && <ActionSheet title={t("mobile.noteActions")} className="studio-control-sheet note-command-sheet" onClose={() => setNoteActionsOpen(false)}>
         <div className="sheet-menu-items">{([
           ["all", "mobile.selectAll"], ["clear", "mobile.clearSelection"],
           ["lyric", "mobile.editLyric"], ["copy", "menu.copy"], ["cut", "menu.cut"],
           ["paste", "menu.paste"], ["duplicate", "mobile.duplicateNotes"], ["delete", "toolbar.delete"],
           ["ArrowLeft", "mobile.nudgeLeft"], ["ArrowRight", "mobile.nudgeRight"],
           ["ArrowUp", "mobile.nudgeUp"], ["ArrowDown", "mobile.nudgeDown"],
-        ] as const).map(([action, label]) => <button key={action}
+        ] as const).map(([action, label]) => <button key={action} className={action === "delete" ? "control-delete" : undefined}
           disabled={action === "paste" ? !clipboardRef.current.length
             : action === "all" ? !part.notes.length : !selectedNotes.length}
           onClick={() => { setNoteActionsOpen(false); noteAction(action); }}>{t(label)}</button>)}</div>
       </ActionSheet>}
-      {gridOptionsOpen && <ActionSheet title={t("mobile.gridSettings")} onClose={() => setGridOptionsOpen(false)}><h3 className="settings-section-title">{t("vocalEditor.grid")}</h3><div className="sheet-grid-options">{GRID_DIVS.map(g => <button key={g.div} className={gridDiv === g.div ? "active" : ""} onClick={() => setGridDiv(g.div)}>{g.key}</button>)}</div><div className="sheet-menu-items"><button onClick={toggleSnapNotes}>{t("vocalEditor.snapNotesTip")}<span>{snapNotes ? "✓" : "—"}</span></button></div><label className="sheet-meter">{t("mobile.noteHeight")}<input type="range" min={V_ROW_H_MIN} max={V_ROW_H_MAX} step="1" defaultValue={viewRef.current.rowH} onChange={e => {
+      {gridOptionsOpen && <ActionSheet title={t("mobile.gridSettings")} className="studio-control-sheet" onClose={() => setGridOptionsOpen(false)}>
+        {compactLanes && <><h3 className="settings-section-title">{labels.lanes}</h3>{lanes}</>}
+        <h3 className="settings-section-title">{t("vocalEditor.grid")}</h3>
+        <div className="sheet-grid-options">{GRID_DIVS.map(g => <button key={g.div} aria-pressed={gridDiv === g.div} className={gridDiv === g.div ? "active" : ""} onClick={() => setGridDiv(g.div)}>{g.key}</button>)}</div>
+        <div className="sheet-menu-items"><button aria-pressed={snapNotes} onClick={toggleSnapNotes}>{t("vocalEditor.snapNotesTip")}<span>{snapNotes ? "✓" : "—"}</span></button></div>
+        <label className="sheet-meter">{t("mobile.noteHeight")}<input type="range" min={V_ROW_H_MIN} max={V_ROW_H_MAX} step="1" defaultValue={viewRef.current.rowH} onChange={e => {
         const v = viewRef.current;
         const cy = (RULER_H + noteBottom()) / 2;
         const cents = yToCents(cy, v);

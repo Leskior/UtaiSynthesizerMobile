@@ -1,6 +1,10 @@
 import type { CSSProperties } from "react";
 
 const paths = {
+  lab: "M2 11v2M6 8v8M10 4v16M14 7v10M18 9v6M22 11v2",
+  down: "m6 9 6 6 6-6",
+  export: "M12 15V3m-5 5 5-5 5 5M4 14v6h16v-6",
+  help: "M9 8a3 3 0 1 1 4 3c-1 .4-1 1-1 2m0 3v.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0",
   arrange: "M4 5h16v4H4zM4 12h10v3H4zM4 18h14v2H4z",
   editor: "M4 4h16v16H4zM4 10h16M10 4v16M15 4v16M4 15h16",
   library: "M4 4h6v7H4zM14 4h6v7h-6zM4 15h6v5H4zM14 15h6v5h-6z",

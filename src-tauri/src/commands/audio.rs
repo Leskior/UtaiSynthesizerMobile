@@ -293,6 +293,93 @@ pub async fn ensure_cache_dir(
 }
 
 
+#[derive(serde::Deserialize)]
+pub struct VocalBlockFile {
+    path: String,
+    start_frame: u32,
+    end_frame: u32,
+}
+
+/// Join score blocks on the same 50 Hz timeline. Boundaries are chosen in score rests.
+#[tauri::command]
+pub async fn assemble_vocal_blocks(
+    state: State<'_, Arc<AppState>>,
+    blocks: Vec<VocalBlockFile>,
+    total_frames: u32,
+    output_path: String,
+) -> Result<(), String> {
+    let cache_dir = state.cache_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let error = |details: &str| format!("RENDER_WRITE_FAILED: {details}");
+        let cache = cache_dir.canonicalize().map_err(|e| error(&e.to_string()))?;
+        let out = PathBuf::from(output_path);
+        let parent = out.parent().ok_or_else(|| error("invalid vocal output path"))?;
+        let parent = parent.canonicalize().map_err(|e| error(&e.to_string()))?;
+        let name = out.file_name().ok_or_else(|| error("missing vocal output name"))?;
+        let out = parent.join(name);
+        if !parent.starts_with(&cache) || out.extension().and_then(|e| e.to_str()) != Some("wav") || out.exists() {
+            return Err(error("expected a new vocal WAV inside the cache"));
+        }
+        if blocks.is_empty() || total_frames == 0 {
+            return Err(error("empty vocal timeline"));
+        }
+        let mut rate = None;
+        let mut previous_end = 0;
+        let mut audio = Vec::<f32>::new();
+        for block in blocks {
+            if block.start_frame < previous_end || block.end_frame <= block.start_frame || block.end_frame > total_frames {
+                return Err(error("invalid vocal block interval"));
+            }
+            previous_end = block.end_frame;
+            let path = PathBuf::from(block.path).canonicalize().map_err(|e| error(&e.to_string()))?;
+            if !path.starts_with(&cache) || path.extension().and_then(|e| e.to_str()) != Some("wav") {
+                return Err(error("expected a vocal WAV inside the cache"));
+            }
+            let buf = crate::audio::load_audio(&path).map_err(|e| error(&e.to_string()))?;
+            if buf.channels != 1 || buf.sample_rate == 0 || rate.is_some_and(|sr| sr != buf.sample_rate)
+                || buf.samples.is_empty() || buf.samples.iter().any(|sample| !sample.is_finite())
+            {
+                return Err(error("incompatible vocal block format"));
+            }
+            let frame_to_sample = |frame: u32| (u64::from(frame) * u64::from(buf.sample_rate) + 25) / 50;
+            if rate.is_none() {
+                let count = usize::try_from(frame_to_sample(total_frames))
+                    .ok()
+                    .filter(|&len| len <= (u32::MAX as usize - 44) / 2)
+                    .ok_or_else(|| error("vocal timeline exceeds WAV capacity"))?;
+                audio.try_reserve_exact(count).map_err(|e| error(&e.to_string()))?;
+                audio.resize(count, 0.0);
+                rate = Some(buf.sample_rate);
+            }
+            let start = frame_to_sample(block.start_frame) as usize;
+            let end = frame_to_sample(block.end_frame) as usize;
+            let frames = end - start;
+            let sample_diff = frames.abs_diff(buf.samples.len());
+            if sample_diff > frame_to_sample(3) as usize {
+                return Err(error("vocal block duration differs from its score"));
+            }
+            let written = frames.min(buf.samples.len());
+            audio[start..start + written].copy_from_slice(&buf.samples[..written]);
+            let fade = (buf.sample_rate as usize / 200).min(written / 2);
+            for i in 0..fade {
+                let gain = i as f32 / fade as f32;
+                if start > 0 { audio[start + i] *= gain; }
+                if end < audio.len() || written < frames { audio[start + written - 1 - i] *= gain; }
+            }
+        }
+        let sample_rate = rate.ok_or_else(|| error("missing vocal block sample rate"))?;
+        let peak = audio.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+        let gain = 0.92 / (peak + 1e-9);
+        for sample in &mut audio {
+            *sample *= gain;
+        }
+        let buffer = crate::audio::AudioBuffer { samples: audio, sample_rate, channels: 1 };
+        crate::audio::save_wav_atomic(&out, &buffer).map_err(|e| error(&e.to_string()))
+    })
+    .await
+    .map_err(|e| format!("RENDER_WRITE_FAILED: {e}"))?
+}
+
 /// Write user-chosen export bytes (e.g. the training loss-curve PNG) to a path picked
 /// via the save dialog — the fs plugin scope doesn't cover arbitrary user paths.
 #[tauri::command]

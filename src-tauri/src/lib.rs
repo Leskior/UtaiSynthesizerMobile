@@ -9,6 +9,7 @@ mod version_format;
 pub const APP_VERSION: &str = env!("UTAI_APP_VERSION");
 mod asset_file_state;
 pub mod android_files;
+pub mod android_training;
 pub mod commands;
 pub mod crashlog;
 pub mod download;
@@ -1614,6 +1615,7 @@ pub fn run() {
     let builder = {
         let b = tauri::Builder::default()
             .plugin(android_files::init())
+            .plugin(android_training::init())
             .plugin(tauri_plugin_dialog::init())
             .plugin(tauri_plugin_fs::init())
             .plugin(tauri_plugin_shell::init());
@@ -2014,6 +2016,7 @@ pub fn run() {
             commands::audio::probe_audio_duration,
             commands::audio::transpose_audio,
             commands::audio::ensure_cache_dir,
+            commands::audio::assemble_vocal_blocks,
             commands::audio::analyze_segment_tempo,
             commands::audio::stretch_segment_audio,
             commands::storage::get_storage_report,
@@ -2022,6 +2025,7 @@ pub fn run() {
             commands::files::materialize_uri,
             android_files::android_document_picker,
             android_files::android_document_info,
+            android_files::android_open_external_url,
             commands::midi_extract::extract_midi_from_audio,
             commands::midi_extract::cancel_midi_extract,
             commands::midi_extract::midi_extract_status,
@@ -2050,6 +2054,15 @@ pub fn run() {
             commands::assets::asset_pack_status,
             commands::assets::download_asset_pack,
             commands::assets::cancel_asset_pack_download,
+            commands::mobile_training::get_rvc_mobile_capabilities,
+            commands::mobile_training::start_rvc_mobile_preprocessing,
+            commands::mobile_training::get_rvc_mobile_job,
+            commands::mobile_training::get_rvc_mobile_training_details,
+            commands::mobile_training::control_rvc_mobile_job,
+            commands::mobile_training::list_rvc_mobile_datasets,
+            commands::mobile_training::list_rvc_mobile_dataset_files,
+            commands::mobile_training::export_rvc_mobile_dataset,
+            commands::mobile_training::start_rvc_mobile_training,
             commands::settings::bundled_integrity_report,
             commands::settings::dictionary_fingerprint,
         ])

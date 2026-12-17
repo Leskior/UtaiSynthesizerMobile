@@ -1,12 +1,13 @@
 // S64 — Model-asset pack downloader: the aux inference models + training base models that used to be
 // hand-placed on the dev machine (pending_cleanups "aux 模型分发 / 训练底模分发"). Three packs, each a
-// flat list of files mirrored on HF at models/<rel> (datasets/yasoukyoku/utai-runtimes) with the SAME
+// flat list of files mirrored on HF at models/<rel> with the SAME
 // relative path they occupy under <data>/models/<rel> locally — one catalog, no per-file mapping.
 //
 // Download rides the shared S42 engine (download.rs: .part resume + mirror rotation + stall watchdog
 // + sha256-before-rename), one file at a time. Sources per file: the user's custom HF mirror base
 // (Settings 下载源, applyMirror semantics — host prefix replacement) first when set, then
-// huggingface.co, then hf-mirror.com; sha256 makes any source content-safe. Files already present are
+// the built-in HF routes; mobile RVC prefers HF Mirror. SHA-256 verifies the downloaded bytes.
+// Files already present are
 // skipped (existence check — the rename-commit protocol means a present dest is a complete download,
 // and a user's own hand-placed variant of an asset must not be clobbered by a hash mismatch).
 //
@@ -25,6 +26,41 @@ use crate::asset_file_state::installed;
 pub(crate) const HF_HOST: &str = "https://huggingface.co";
 pub(crate) const HF_MIRROR_HOST: &str = "https://hf-mirror.com";
 const REPO_PATH: &str = "datasets/yasoukyoku/utai-runtimes/resolve/main/models";
+const MOBILE_RVC_PACK_ID: &str = "rvc-mobile-training";
+const MOBILE_RVC_DATASET: &str = "Leskior/utai-mobile-runtimes";
+
+fn asset_repo_path(pack_id: &str, mobile_repo: Option<&str>) -> Result<String, String> {
+    if pack_id != MOBILE_RVC_PACK_ID {
+        return Ok(REPO_PATH.to_owned());
+    }
+    let repo = mobile_repo.unwrap_or(MOBILE_RVC_DATASET);
+    let valid_segment = |segment: &str| {
+        !segment.is_empty()
+            && segment.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+            && !segment.starts_with('.')
+            && !segment.ends_with('.')
+            && !segment.contains("..")
+    };
+    let valid = repo.split_once('/').is_some_and(|(owner, name)| valid_segment(owner) && valid_segment(name));
+    if !valid {
+        return Err("ASSET_DL_FAILED: UTAI_RVC_MOBILE_ASSET_REPO must be a Hugging Face owner/dataset ID".into());
+    }
+    Ok(format!("datasets/{repo}/resolve/main/models"))
+}
+
+fn asset_url_candidates(pack_id: &str, repo_path: &str, rel: &str, custom_base: Option<&str>) -> Vec<String> {
+    let mut urls = Vec::with_capacity(3);
+    if let Some(base) = custom_base {
+        urls.push(format!("{base}/{repo_path}/{rel}"));
+    }
+    let builtins = if pack_id == MOBILE_RVC_PACK_ID { [HF_MIRROR_HOST, HF_HOST] } else { [HF_HOST, HF_MIRROR_HOST] };
+    for host in builtins {
+        if custom_base != Some(host) {
+            urls.push(format!("{host}/{repo_path}/{rel}"));
+        }
+    }
+    urls
+}
 
 struct AssetFile {
     /// Path under `<data>/models/` AND under `models/` in the HF repo (forward slashes).
@@ -44,6 +80,13 @@ struct AssetPack {
     /// the attribution link must stay reachable from the UI, and it doubles as the offline
     /// escape hatch when neither HF host answers.
     upstream: Option<&'static str>,
+}
+
+fn asset_installed(pack_id: &str, path: &std::path::Path, expected_size: u64) -> bool {
+    if pack_id == MOBILE_RVC_PACK_ID {
+        return std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == expected_size);
+    }
+    installed(path)
 }
 
 // ─── catalog (sizes + sha256 computed from the dev-machine originals at upload time, S64) ───
@@ -81,6 +124,22 @@ const RVC_TRAIN_FILES: &[AssetFile] = &[
     // RVC training f0 extractor (the aux/ RVC-blood rmvpe.pt — a DIFFERENT architecture from the
     // sovits-blood training/sovits/rmvpe.pt below; never interchangeable, see pending_cleanups S37).
     AssetFile { rel: "auxiliary/rmvpe.pt", size: 181_184_272, sha256: "6d62215f4306e3ca278246188607209f09af3dc77ed4232efdd069798c4ec193" },
+];
+
+// Mobile ORT Training 1.24.3 production graph pack. This pack is deliberately named
+// without the desktop-only `training-` prefix: it contains native ORT Training graphs,
+// optimizer definitions, and their optimizer-inclusive initial checkpoints. It is never
+// embedded in the APK and is downloaded only when the Android VoiceLab requests training.
+const RVC_MOBILE_TRAIN_FILES: &[AssetFile] = &[
+    // Keep v2 separate from the earlier static-sequence graphs so their caches cannot collide.
+    AssetFile { rel: "training/mobile-rvc-v2/generator/checkpoint", size: 145_889_368, sha256: "5013a5d065dc01f7aa2cfd186babd3c542b5b6bf029714569d30f387ba24a21b" },
+    AssetFile { rel: "training/mobile-rvc-v2/generator/eval_model.onnx", size: 19_592_844, sha256: "74a876db6308dca8801f7a00332a7a5db84a5a166524f98fba9147abc62d5012" },
+    AssetFile { rel: "training/mobile-rvc-v2/generator/optimizer_model.onnx", size: 538, sha256: "08bc97d71d58e7018b96456ba2e5a058bf9bc1a8e336ba48a8917f47e7ff6aad" },
+    AssetFile { rel: "training/mobile-rvc-v2/generator/training_model.onnx", size: 19_505_977, sha256: "4eb871af6a373afe4a221eaa0413202f50d0fcc3cdfb5c7cc71c1031db4f8969" },
+    AssetFile { rel: "training/mobile-rvc-v2/discriminator/checkpoint", size: 285_658_312, sha256: "bce6b46e90f3fd8ac9d745d5b88c2e238f5b864ab275e9130188512a4f8026d3" },
+    AssetFile { rel: "training/mobile-rvc-v2/discriminator/eval_model.onnx", size: 32_840_694, sha256: "ffcd022d5b80eabf19d72acb710fc37a403580d80b44d084d518d320a27987bd" },
+    AssetFile { rel: "training/mobile-rvc-v2/discriminator/optimizer_model.onnx", size: 538, sha256: "08bc97d71d58e7018b96456ba2e5a058bf9bc1a8e336ba48a8917f47e7ff6aad" },
+    AssetFile { rel: "training/mobile-rvc-v2/discriminator/training_model.onnx", size: 33_382_030, sha256: "6c753af1a486bbbaad836e1d128ace97130216ca641759433a118a6d849ba228" },
 ];
 
 const SOVITS_TRAIN_FILES: &[AssetFile] = &[
@@ -149,6 +208,7 @@ const VOCODER_TRAIN_FILES: &[AssetFile] = &[
 
 const PACKS: &[AssetPack] = &[
     AssetPack { id: "aux-inference", files: AUX_FILES, license: None, upstream: None },
+    AssetPack { id: MOBILE_RVC_PACK_ID, files: RVC_MOBILE_TRAIN_FILES, license: None, upstream: None },
     AssetPack { id: "aux-autotune", files: AUTOTUNE_FILES, license: None, upstream: None },
     AssetPack { id: "training-rvc", files: RVC_TRAIN_FILES, license: None, upstream: None },
     AssetPack { id: "training-sovits", files: SOVITS_TRAIN_FILES, license: None, upstream: None },
@@ -160,6 +220,39 @@ const PACKS: &[AssetPack] = &[
         upstream: Some("https://github.com/openvpi/SingingVocoders/releases/tag/v0.0.2"),
     },
 ];
+
+/// Whether every catalogued file in a pack has been installed with its expected size.
+/// SHA-256 is checked by the downloader before commit; this fast query is for capability UI.
+pub(crate) fn pack_is_installed(models_dir: &std::path::Path, id: &str) -> bool {
+    PACKS.iter().find(|pack| pack.id == id).is_some_and(|pack| {
+        pack.files.iter().all(|file| asset_installed(id, &dest_path(models_dir, file.rel), file.size))
+    })
+}
+
+/// Re-hash every file immediately before a consumer opens a large native training pack.
+/// The downloader verifies SHA-256 before commit, but its quick installed/status path
+/// intentionally checks only length; training must reject same-size corruption too.
+pub(crate) fn verify_pack_sha256(models_dir: &std::path::Path, id: &str) -> Result<bool, String> {
+    use sha2::Digest;
+    let Some(pack) = PACKS.iter().find(|pack| pack.id == id) else { return Ok(false) };
+    for file in pack.files {
+        let path = dest_path(models_dir, file.rel);
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(_) => return Ok(false),
+        };
+        if !metadata.is_file() || metadata.len() != file.size { return Ok(false); }
+        let mut input = std::fs::File::open(&path).map_err(|e| format!("ASSET_HASH_OPEN_FAILED: {e}"))?;
+        let mut hasher = sha2::Sha256::new();
+        std::io::copy(&mut input, &mut hasher).map_err(|e| format!("ASSET_HASH_READ_FAILED: {e}"))?;
+        let digest = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        if digest != file.sha256 {
+            std::fs::remove_file(&path).map_err(|e| format!("ASSET_HASH_CORRUPT_REMOVE_FAILED: {e}"))?;
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 
 /// License + upstream of the pack distributing `rel` — the missing-asset dialog needs both so a
 /// license-bound download can never be offered as if it were just another silent fetch.
@@ -203,9 +296,15 @@ fn emit_progress(app: &tauri::AppHandle, progress: AssetPackProgress) {
     let _ = app.emit("asset-pack-progress", progress);
 }
 
-fn received(models_dir: &std::path::Path, f: &AssetFile) -> u64 {
+fn received(models_dir: &std::path::Path, pack_id: &str, f: &AssetFile) -> u64 {
     let dest = dest_path(models_dir, f.rel);
-    crate::asset_file_state::received(&dest, f.size)
+    if pack_id != MOBILE_RVC_PACK_ID {
+        crate::asset_file_state::received(&dest, f.size)
+    } else if asset_installed(pack_id, &dest, f.size) {
+        f.size
+    } else {
+        crate::asset_file_state::part_received(&dest, f.size)
+    }
 }
 
 struct DlGuard;
@@ -272,7 +371,7 @@ pub fn asset_pack_status(state: State<'_, Arc<AppState>>) -> Vec<AssetPackStatus
         .filter(|p| !p.id.starts_with("training-"))
         .map(|p| {
             let missing: Vec<&AssetFile> =
-                p.files.iter().filter(|f| !installed(&dest_path(&models_dir, f.rel))).collect();
+                p.files.iter().filter(|f| !asset_installed(p.id, &dest_path(&models_dir, f.rel), f.size)).collect();
             AssetPackStatus {
                 id: p.id.to_string(),
                 file_count: p.files.len(),
@@ -282,8 +381,8 @@ pub fn asset_pack_status(state: State<'_, Arc<AppState>>) -> Vec<AssetPackStatus
                 downloading: active.as_deref() == Some(p.id),
                 files: p.files.iter().map(|f| AssetFileStatus {
                     file: f.rel.to_string(), size: f.size,
-                    downloaded: received(&models_dir, f),
-                    installed: installed(&dest_path(&models_dir, f.rel)),
+                    downloaded: received(&models_dir, p.id, f),
+                    installed: asset_installed(p.id, &dest_path(&models_dir, f.rel), f.size),
                 }).collect(),
                 progress: snapshot.as_ref().filter(|v| v.pack == p.id).cloned(),
                 license: p.license.map(str::to_string),
@@ -389,13 +488,14 @@ pub async fn download_asset_pack(
 
     let total: u64 = pack.files.iter().map(|f| f.size).sum();
     let file_count = pack.files.len();
-    let mut done_before: u64 = pack.files.iter().map(|f| received(&models_dir, f)).sum();
+    let mut done_before: u64 = pack.files.iter().map(|f| received(&models_dir, pack.id, f)).sum();
     emit_progress(&app, AssetPackProgress {
         pack: pack.id.into(), stage: "starting".into(), file: String::new(),
         file_index: 0, file_count, downloaded: done_before, total, error: None,
     });
 
     let result: Result<(), String> = async {
+        let repo_path = asset_repo_path(pack.id, option_env!("UTAI_RVC_MOBILE_ASSET_REPO"))?;
         // S68d disk preflight: refuse before the first byte, with real numbers — a
         // 3.6 GB pack dying on ENOSPC mid-way used to surface as a bare engine error.
         // Missing files only; in-flight .part bytes are credited (resume). Runs INSIDE
@@ -405,7 +505,7 @@ pub async fn download_asset_pack(
             let mut needed: u64 = 0;
             for f in pack.files.iter() {
                 let dest = dest_path(&models_dir, f.rel);
-                if installed(&dest) {
+                if asset_installed(pack.id, &dest, f.size) {
                     continue;
                 }
                 let mut part = dest.into_os_string();
@@ -430,23 +530,13 @@ pub async fn download_asset_pack(
         }
         for (i, f) in pack.files.iter().enumerate() {
             let dest = dest_path(&models_dir, f.rel);
-            if installed(&dest) {
+            if asset_installed(pack.id, &dest, f.size) {
                 continue;
             }
             // Other installed/resumable files are credited even when later in the catalog.
-            done_before = done_before.saturating_sub(received(&models_dir, f));
-            let mut urls = Vec::with_capacity(3);
-            if let Some(b) = &custom_base {
-                urls.push(format!("{b}/{REPO_PATH}/{}", f.rel));
-            }
-            for host in [HF_HOST, HF_MIRROR_HOST] {
-                if custom_base.as_deref() != Some(host) {
-                    urls.push(format!("{host}/{REPO_PATH}/{}", f.rel));
-                }
-            }
-
+            done_before = done_before.saturating_sub(received(&models_dir, pack.id, f));
             let req = crate::download::DownloadRequest {
-                urls,
+                urls: asset_url_candidates(pack.id, &repo_path, f.rel, custom_base.as_deref()),
                 dest,
                 sha256: Some(f.sha256.to_string()),
                 expected_size: Some(f.size),
@@ -509,7 +599,7 @@ pub async fn download_asset_pack(
             file: String::new(),
             file_index: file_count,
             file_count,
-            downloaded: pack.files.iter().map(|f| received(&models_dir, f)).sum(),
+            downloaded: pack.files.iter().map(|f| received(&models_dir, pack.id, f)).sum(),
             total,
             error,
         },
@@ -531,6 +621,44 @@ pub fn cancel_asset_pack_download() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mobile_training_uses_its_dataset_on_both_hosts() {
+        let repo = asset_repo_path(MOBILE_RVC_PACK_ID, Some("example-user/utai-rvc")).unwrap();
+        let rel = "training/mobile-rvc-v2/generator/optimizer_model.onnx";
+        assert_eq!(asset_url_candidates(MOBILE_RVC_PACK_ID, &repo, rel, Some(HF_MIRROR_HOST)), [
+            format!("https://hf-mirror.com/datasets/example-user/utai-rvc/resolve/main/models/{rel}"),
+            format!("https://huggingface.co/datasets/example-user/utai-rvc/resolve/main/models/{rel}"),
+        ]);
+        assert_eq!(asset_repo_path("aux-inference", None).unwrap(), REPO_PATH);
+        let default_repo = asset_repo_path(MOBILE_RVC_PACK_ID, None).unwrap();
+        assert_eq!(default_repo, "datasets/Leskior/utai-mobile-runtimes/resolve/main/models");
+        assert_eq!(asset_url_candidates(MOBILE_RVC_PACK_ID, &default_repo, rel, None)[0],
+            format!("{HF_MIRROR_HOST}/{default_repo}/{rel}"));
+        for invalid in ["https://huggingface.co/datasets/a/b", "owner/../another", "owner/", "owner/x?ref=main"] {
+            assert!(asset_repo_path(MOBILE_RVC_PACK_ID, Some(invalid)).is_err(), "accepted {invalid}");
+        }
+    }
+
+    #[test]
+    fn truncated_mobile_graph_is_downloadable_again() {
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("utai-training-asset-{}-{unique}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("fixture.onnx");
+        let file = AssetFile { rel: "fixture.onnx", size: 4, sha256: "unused" };
+        std::fs::write(&path, [1]).unwrap();
+        std::fs::write(dir.join("fixture.onnx.part"), [1, 2]).unwrap();
+        assert!(asset_installed("aux-inference", &path, file.size));
+        assert!(!asset_installed(MOBILE_RVC_PACK_ID, &path, file.size));
+        assert_eq!(received(&dir, MOBILE_RVC_PACK_ID, &file), 2);
+        std::fs::write(&path, [1, 2, 3, 4]).unwrap();
+        assert!(asset_installed(MOBILE_RVC_PACK_ID, &path, file.size));
+        assert_eq!(received(&dir, MOBILE_RVC_PACK_ID, &file), 4);
+        std::fs::remove_file(dir.join("fixture.onnx.part")).unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     /// A `rel` in two packs makes `pack_for_rel` answer arbitrarily and lets `delete_asset_pack`
     /// of one pack silently gut another. Nothing else enforces uniqueness — the catalog is a

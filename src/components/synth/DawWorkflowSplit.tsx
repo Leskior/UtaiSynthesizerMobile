@@ -45,7 +45,9 @@ export function DawWorkflowSplit() {
   const panelHeight = isVocal ? vocalPanelHeight : workflowPanelHeight;
   const setPanelHeight = isVocal ? setVocalPanelHeight : setWorkflowPanelHeight;
 
-  useEffect(() => { if (panelOpen) setView("editor"); }, [workflowSegmentId, vocalSegmentId, setView, panelOpen]);
+  useEffect(() => {
+    if (panelOpen && useWorkspaceStore.getState().view === "arrange") setView("editor");
+  }, [workflowSegmentId, vocalSegmentId, setView, panelOpen]);
 
   // Close a docked editor if its segment vanishes out from under it (deleting it / its track / a load).
   useEffect(() => {
@@ -85,7 +87,7 @@ export function DawWorkflowSplit() {
   });
 
   return (
-    <div className={`daw-workspace${layout.singlePane ? " single-pane" : ""}`} data-view={view}>
+    <div className={`daw-workspace${layout.singlePane ? " single-pane" : ""}`} data-view={view} data-empty={!tracks.length} inert={view === "more" || view === "lab"}>
       <Toolbar />
     <div className={`daw-split pane-${activePane}${panelOpen ? " panel-open" : ""}`} ref={splitRef}>
       <DawView />

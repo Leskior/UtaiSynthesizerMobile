@@ -21,13 +21,17 @@ def main():
     parser.add_argument("--aapt2", type=Path, help="Android aapt2 for resolving optimized Release resource paths")
     args = parser.parse_args()
     jni = args.repo / "src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a"
-    required = {"libutai_lib.so", "libonnxruntime.so", "libffmpeg.so", "libc++_shared.so"}
+    required = {
+        "libutai_lib.so", "libonnxruntime.so", "libonnxruntime4j_jni.so",
+        "libffmpeg.so", "libc++_shared.so",
+    }
     system_libs = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libz.so"}
     with zipfile.ZipFile(args.apk) as apk:
         libs = [name for name in apk.namelist() if name.startswith("lib/") and name.endswith(".so")]
         assert libs, "APK contains no native libraries"
         assert {name.split("/")[1] for name in libs} == {"arm64-v8a"}, libs
         assert required <= {Path(name).name for name in libs}, "Missing arm64 libraries"
+        assert sum(Path(name).name == "libonnxruntime.so" for name in libs) == 1, "Expected exactly one shared ORT runtime"
         packaged = {Path(name).name for name in libs}
         for name in libs:
             data = apk.read(name)
@@ -67,7 +71,11 @@ def main():
         for marker in [b"export_audio_pcm_chunk_b64", b"materialize_uri", b"android_document_picker", b"android_document_info", b"export_logs", b"audio-v2", b"__UTAI_ANDROID__", b"XNNPACK -> NNAPI -> CPU"]:
             assert marker in app, f"Missing current Android adaptation: {marker!r}"
         dex = b"".join(apk.read(n) for n in apk.namelist() if re.fullmatch(r"classes\d*\.dex", n))
+        assert b"isTrainingEnabled" in dex, "Missing ORT Java Training API classes"
         assert b"Lcom/utaisynthesizer/app/FilesPlugin;" in dex, "Missing native document bridge class"
+        assert b"openExternalUrl" in dex, "Missing native external-link command"
+        assert b"android.intent.action.VIEW" in dex, "Missing Android URL intent"
+        assert b"android.intent.category.BROWSABLE" in dex, "Missing browsable URL handoff"
         assert not any("utai_train" in n or n.endswith((".py", ".pyc")) for n in apk.namelist()), "Unexpected Python payload"
         resource_paths = {}
         if "res/mipmap-mdpi-v4/ic_launcher.png" not in apk.namelist():

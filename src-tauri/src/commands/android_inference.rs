@@ -15,7 +15,7 @@ pub fn set_android_inference_config(state: State<'_, Arc<AppState>>, config: And
     let bytes = serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?;
     std::fs::write(&tmp, bytes).map_err(|e| format!("Save inference settings: {e}"))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("Save inference settings: {e}"))?;
-    tracing::info!("Android inference settings: mode={} threads={} (0=automatic); sessions reset", config.mode, config.threads);
+    tracing::info!("Android inference settings: mode={} threads={} local_static={} hot_int8={} score={:?} (0=automatic); sessions reset", config.mode, config.threads, config.rvc_local_static, config.rvc_hot_int8, config.rvc_score);
     android_runtime::apply(config);
     state.inference.engine.clear_sessions();
     Ok(())

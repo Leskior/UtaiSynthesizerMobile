@@ -9,6 +9,7 @@ pub mod import;
 pub mod ou_pitch;
 pub mod inference;
 pub mod logs;
+pub mod mobile_training;
 pub mod midi_extract;
 pub mod models;
 pub mod msst_models;

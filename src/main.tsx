@@ -2,6 +2,8 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { App } from "./App";
 import "./styles/global.css";
+import "./styles/studio.css";
+import "./styles/controls.css";
 import "./i18n";
 import { installActivityLogging } from "./lib/activityLog";
 

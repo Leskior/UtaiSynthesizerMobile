@@ -1,6 +1,6 @@
-# UtaiSynthesizer
+# UtaiSynthesizerMobile
 
-> このリポジトリは Android arm64-v8a 専用の UtaiSynthesizer Mobile です。現在の仕様・ビルド手順は [English](README.md) / [简体中文](README.zh-CN.md) を参照してください。以下は上流デスクトップ版の参考資料です。
+> このリポジトリは Android arm64-v8a 専用です。開発版 0.12.4.3 では実験的な RVC v2 学習（Android 8.0 以降、40 kHz、768 次元、バッチサイズ 1）を追加しました。前処理は端末内で行い、学習グラフは別途ダウンロードします。現在の仕様・検証状況は [English](README.md) / [简体中文](README.zh-CN.md)、変更の経緯は [開発記録](docs/ANDROID_DEVLOG_0.12.4.3.md) を参照してください。以下は上流デスクトップ版の参考資料です。
 
 [English](README.md) | [简体中文](README.zh-CN.md) | **日本語**
 

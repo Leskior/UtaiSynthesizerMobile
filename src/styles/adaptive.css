@@ -11,7 +11,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-primary)
 .workspace-nav button { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 6px; min-height: 60px; padding: 8px 2px; border: 1px solid transparent; background: transparent; color: var(--text-secondary); font-size: 11px; position: relative; }
 .workspace-nav button.active { color: var(--accent-primary); background: var(--accent-primary-glow); border-color: color-mix(in srgb,var(--accent-primary) 25%,transparent); }
 .workspace-nav button.active::after { content: ""; position: absolute; left: -7px; top: 16px; bottom: 16px; width: 2px; background: var(--accent-primary); }
-.workspace-nav button:last-child { margin-top: auto; }
 .workspace-rail-mark { display: none; }
 .mobile-project-header { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; }
 .mobile-brand { display: flex; gap: 1px; align-items: center; padding: 0; border: 0; background: none; color: var(--accent-primary); font: 800 23px var(--font-mono); letter-spacing: 1px; min-height: 44px; }
@@ -27,6 +26,16 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-primary)
 .header-save { color: var(--accent-primary); border-color: color-mix(in srgb,var(--accent-primary) 35%,transparent); background: var(--accent-primary-glow); }
 .titlebar-left, .titlebar-center { display: none; }
 .daw-workspace { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; }
+.daw-workspace[data-view=more] { visibility: hidden; }
+.more-workspace {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg-base);
+}
+.more-workspace-content { max-width: 860px; margin: 0 auto; padding: clamp(16px, 4vw, 32px); }
+.more-workspace-content h1 { margin: 0 0 20px; font-size: 24px; font-weight: 650; }
 .daw-split { min-height: 0; }
 .toolbar { flex: none; height: 60px; gap: 10px; padding: 8px 14px; background: var(--bg-surface); }
 .toolbar-section { flex: none; }
@@ -128,7 +137,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-primary)
 .action-sheet-header h2 { font-size: 16px; font-weight: 600; }
 .action-sheet-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px; }
 .sheet-project-summary { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
-.sheet-project-summary .mono { color: var(--accent-primary); font-size: 10px; letter-spacing: .12em; }
 .sheet-project-summary strong { font-size: 20px; overflow-wrap: anywhere; }
 .sheet-project-summary small { color: var(--text-secondary); font-size: 11px; }
 .sheet-tabs { display: flex; gap: 4px; margin-bottom: 10px; border-bottom: 1px solid var(--border-default); }
@@ -260,9 +268,15 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-primary)
 .app-shell[data-navigation=bottom] { grid-template: var(--studio-header) minmax(0,1fr) var(--studio-nav) / minmax(0,1fr); }
 .app-shell[data-navigation=bottom] .titlebar { grid-area: 1 / 1; padding: 0 14px; }
 .app-shell[data-navigation=bottom] .app-content { grid-area: 2 / 1; }
+.app-shell[data-navigation=bottom] .workspace-welcome { padding-block: 20px; }
+.app-shell[data-navigation=bottom] .welcome-art { margin-block: 16px; }
+.app-shell[data-navigation=bottom] .welcome-secondary { margin-bottom: 16px; }
+.app-shell[data-navigation=bottom] .more-workspace-content { padding-block: 12px; }
+.app-shell[data-navigation=bottom] .more-workspace-content h1 { margin-bottom: 12px; }
+.app-shell[data-navigation=bottom] .more-workspace .sheet-project-summary { gap: 6px; margin-bottom: 16px; }
+.app-shell[data-navigation=bottom] .more-workspace .sheet-utilities { margin-top: 12px; }
 .app-shell[data-navigation=bottom] .workspace-nav { grid-area: 3 / 1; flex-direction: row; justify-content: space-around; padding: 4px 8px; border-right: 0; border-top: 1px solid var(--border-default); gap: 4px; }
 .app-shell[data-navigation=bottom] .workspace-nav button { flex: 1; min-height: 56px; gap: 4px; }
-.app-shell[data-navigation=bottom] .workspace-nav button:last-child { margin-top: 0; }
 .app-shell[data-navigation=bottom] .workspace-nav button.active::after { left: 25%; right: 25%; width: auto; top: auto; bottom: -5px; height: 2px; }
 .app-shell[data-navigation=bottom] .header-undo { display: none; }
 .app-shell[data-navigation=bottom] .mobile-project-header { gap: 10px; }

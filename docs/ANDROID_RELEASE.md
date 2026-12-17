@@ -4,6 +4,8 @@
 
 ## 构建
 
+2026-12-01 本地修复状态：帮助链接改为 Android 原生跳转，修订版本 0.12.4.2；原发布签名已从 Windows 应用包重定向目录找回并恢复，另在 D 盘备份。正式构建要求密钥已存在并通过历史证书校验，不接受新密钥替代。见 [链接修复](ANDROID_EXTERNAL_LINKS_2026-12-01.md) 与 [签名恢复记录](ANDROID_SIGNING_RECOVERY_2026-12-01.md)。以下 0.12.4.1 等发布身份为历史记录。
+
 在当前 Windows 工作区仓库根目录运行：
 
 ```powershell
@@ -16,7 +18,7 @@
 
 ## 签名身份
 
-首次构建创建 RSA 3072 位 / PKCS12 密钥，别名 `utai-release`，证书有效期 10000 天。后续重复使用，不在每次构建重新生成。私钥位于 `%LOCALAPPDATA%\UtaiSynthesizer\signing\utai-android-release.p12`；随机密码以当前 Windows 用户的 DPAPI 加密保存在同目录 `credentials.dpapi`，目录 ACL 仅授权当前用户。构建只通过进程环境传递密码，不打印密码，不将私钥放入 Git 或 APK。
+原始发布身份在首次构建时创建，采用 RSA 3072 位 / PKCS12 密钥，别名 `utai-release`，证书有效期 10000 天。后续正式构建必须复用该身份，不在缺失时自动重新生成。私钥位于 `%LOCALAPPDATA%\UtaiSynthesizer\signing\utai-android-release.p12`；随机密码以当前 Windows 用户的 DPAPI 加密保存在同目录 `credentials.dpapi`，目录 ACL 仅授权当前用户。构建只通过进程环境传递密码，不打印密码，不将私钥放入 Git 或 APK。仅独立 ReleaseCheck 允许新建测试身份；原密钥恢复位置与本机备份见上述恢复记录。
 
 DPAPI 凭据与 Windows 账户/机器绑定，仅复制这两个文件不能保证跨机器恢复。请在交互终端制作可迁移备份，并将备份密码单独保管：
 

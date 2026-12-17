@@ -1836,6 +1836,22 @@ fn vc_chunk(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn vc_decode(
     m: &RvcModel,
+    feats: Array2<f32>,
+    pitch: &[i64],
+    pitchf: &[f32],
+    sid: i64,
+    spk_mix: Option<&[f32]>,
+    options: &RvcOptions,
+    chunk_idx: u64,
+    windows_bound: usize,
+    index_weights: Option<&[f32]>,
+) -> Result<Vec<f32>> {
+    vc_decode_for_score(m, feats, pitch, pitchf, sid, spk_mix, options, chunk_idx, windows_bound, index_weights, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn vc_decode_for_score(
+    m: &RvcModel,
     mut feats: Array2<f32>,
     pitch: &[i64],
     pitchf: &[f32],
@@ -1845,6 +1861,7 @@ pub(crate) fn vc_decode(
     chunk_idx: u64,
     windows_bound: usize,
     index_weights: Option<&[f32]>,
+    _score_tail: Option<usize>,
 ) -> Result<Vec<f32>> {
     // feats0 clone happens BEFORE retrieval (original line 221-222)
     let feats0 = if options.protect < 0.5 {
@@ -1998,6 +2015,10 @@ pub(crate) fn vc_decode(
         },
     ));
 
+    #[cfg(target_os = "android")]
+    if let Some(audio) = m.engine.try_rvc_acceleration(m.voice_session, p_len, _score_tail, &inputs) {
+        return Ok(audio);
+    }
     let outputs = m.engine.run(m.voice_session, inputs)?;
     outputs
         .into_iter()

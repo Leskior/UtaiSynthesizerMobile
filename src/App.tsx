@@ -8,6 +8,10 @@ import { installAutosave, clearAutosave, readAutosave, setRecoveryPending } from
 import { installOovWatch } from "./lib/vocal/oovWatch";
 import { ensureDictionarySig } from "./lib/vocal/vocalRender";
 import { Titlebar } from "./components/common/Titlebar";
+import { useProjectMenu } from "./components/common/ProjectMenu";
+import { StudioTools } from "./components/common/StudioTools";
+import { VoiceLab } from "./components/lab/VoiceLab";
+import { useWorkspaceStore } from "./store/workspace";
 import { DawWorkflowSplit } from "./components/synth/DawWorkflowSplit";
 import { MsstModelManager } from "./components/models/MsstModelManager";
 import { LogViewer } from "./components/common/LogViewer";
@@ -29,6 +33,8 @@ import { runAppUpdateCheck } from "./lib/appUpdate";
 
 export function App() {
   const layout = useWorkspaceLayout();
+  const menu = useProjectMenu();
+  const view = useWorkspaceStore(s => s.view);
   const { modelManagerOpen, toggleModelManager, logViewerOpen, toggleLogViewer, settingsOpen, toggleSettings } = useAppStore();
 
   // Install the undo/redo auto-capture subscription (cleanup unsubscribes — HMR-safe).
@@ -207,10 +213,18 @@ export function App() {
   }, []);
 
   return (
-    <div className="app-shell" data-layout={layout.size} data-orientation={layout.portrait ? "portrait" : "landscape"} data-navigation={layout.navigation}>
-      <Titlebar />
+    <div className="app-shell" data-layout={layout.size} data-orientation={layout.portrait ? "portrait" : "landscape"} data-navigation={layout.navigation}
+      data-page={modelManagerOpen ? "library" : settingsOpen || logViewerOpen ? "utility" : view}>
+      <Titlebar menu={menu} />
       <div className="app-content">
         <DawWorkflowSplit />
+        <div className="lab-page" hidden={view !== "lab" || logViewerOpen || settingsOpen || modelManagerOpen}>
+          <VoiceLab />
+        </div>
+        {view === "more" && <section className="more-workspace" aria-labelledby="more-workspace-title"
+          hidden={logViewerOpen || settingsOpen || modelManagerOpen}>
+          <StudioTools menu={menu} />
+        </section>}
         {logViewerOpen && <LogViewer onClose={toggleLogViewer} />}
         {settingsOpen && <Settings onClose={toggleSettings} />}
         {modelManagerOpen && <MsstModelManager onClose={toggleModelManager} />}

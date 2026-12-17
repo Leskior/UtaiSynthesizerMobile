@@ -38,7 +38,9 @@ use ndarray::Array2;
 use super::engine::OnnxEngine; // only the #[ignore] gates name the engine type; the render fns use m.engine
 use super::features::{repeat_expand_2d, torch_interp_nearest};
 use super::g2p::{self, Lang, ScoreEvt};
-use super::rvc::{f0_to_coarse, vc_decode, RvcModel};
+use super::rvc::{f0_to_coarse, vc_decode_for_score, RvcModel};
+#[cfg(test)]
+use super::rvc::vc_decode;
 use super::score2cv::{
     build_arrays_daw, chunk_at_sp, is_voiceless_phone, run_score2cv,
     run_score2cv_vowel_clarity, Chunk, ScoreArrays,
@@ -1812,9 +1814,17 @@ pub fn render_score_rvc(
         // chunk 权重切片(min_frames pad 出的行由 vc_decode 的 unwrap_or(1.0) 兜=不加权)。
         let w_chunk = &idx_weights[cv_cursor..(cv_cursor + chunk.t).min(idx_weights.len())];
         let t1 = std::time::Instant::now();
-        let mut wav = vc_decode(
+        #[cfg(target_os = "android")]
+        let score_tail = Some(if pitchf.len() == real_t && chunk.phonemes.last() == Some(&tbl::SP_ID) {
+            real_t.saturating_sub(chunk.phone_dur.last().copied().unwrap_or(0).max(0) as usize * 2)
+        } else {
+            real_t
+        });
+        #[cfg(not(target_os = "android"))]
+        let score_tail = None;
+        let mut wav = vc_decode_for_score(
             m, cv_p, &pitch, &pitchf, sid, spk_mix_dense.as_deref(), options, ci as u64, usize::MAX,
-            Some(w_chunk),
+            Some(w_chunk), score_tail,
         )?;
         t_decode += t1.elapsed().as_secs_f64();
         if pitchf.len() > real_t {

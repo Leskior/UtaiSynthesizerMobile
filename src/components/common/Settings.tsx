@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useSettingsLabels } from "../../i18n/studio";
 import { invoke } from "../../lib/invoke";
 import { getAppVersion } from "../../lib/appVersion";
 import { useTranslation } from "react-i18next";
@@ -52,6 +53,8 @@ function collectProtectedPaths(): string[] {
 }
 
 export function Settings({ onClose }: { onClose: () => void }) {
+  const [category, setCategory] = useState(0);
+  const categories = useSettingsLabels();
   const { t, i18n } = useTranslation();
   const { style, startDrag, startResize } = useFloatingPanel({
     storageKey: "utai.settingsRect", initial: () => ({ x: 20, y: 60, w: Math.min(380, window.innerWidth - 40), h: Math.round(window.innerHeight * 0.78) }), minW: 280, minH: 280,
@@ -102,11 +105,18 @@ export function Settings({ onClose }: { onClose: () => void }) {
     setMessage(`${t("android.freed")} ${fmtSize(freed)}`);
   });
   return <aside className="settings-panel" style={style}>
-    <div className="panel-header" onPointerDown={startDrag}><span className="panel-title">{t("menu.settings")}</span><button className="panel-close" onClick={onClose}>×</button></div>
+    <div className="panel-header" onPointerDown={startDrag}><span className="panel-title">{t("menu.settings")}</span><button className="panel-close" aria-label={t("common.close")} onClick={onClose}>×</button></div>
     <PanelResizeHandles start={startResize} />
+    <div className="settings-categories" role="group" aria-label={t("menu.settings")}>
+      {categories.map((title,index) => <button key={index} aria-pressed={category === index} onClick={e => {
+        setCategory(index);
+        e.currentTarget.closest('.settings-panel')?.querySelector('.settings-content')?.scrollTo(0,0);
+      }}>{title}</button>)}
+    </div>
     <div className="settings-content">
+      <div hidden={category !== 0}>
       <section className="settings-section">
-        <h3 className="settings-section-title">UtaiSynthesizer Android {version && `v${version}`}</h3>
+        <h3 className="settings-section-title">UtaiSynthesizerMobile {version && `v${version}`}</h3>
         <select aria-label={t("android.language")} value={i18n.language} onChange={(e) => void i18n.changeLanguage(e.target.value)}>
           <option value="zh">简体中文</option><option value="en">English</option><option value="ja">日本語</option>
         </select>
@@ -122,7 +132,9 @@ export function Settings({ onClose }: { onClose: () => void }) {
           void runAppUpdateCheck().finally(() => setCheckingUpdate(false));
         }}>{t(checkingUpdate ? "androidUpdate.checking" : "androidUpdate.check")}</button>
       </section>
-      <section className="settings-section" style={{ marginTop: 16 }}>
+      </div>
+      <div hidden={category !== 1}>
+      <section className="settings-section">
         <h3 className="settings-section-title">{t("android.downloadSource")}</h3>
         <select value={mirror.type} onChange={(e) => setMirror({ ...mirror, type: e.target.value as typeof mirror.type })}>
           <option value="huggingface">Hugging Face</option><option value="hf-mirror">hf-mirror.com</option><option value="custom">{t("android.custom")}</option>
@@ -140,8 +152,9 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <label><input type="checkbox" checked={startupCheck} onChange={(e) => { setStartupCheck(e.target.checked); setStartupComponentCheckEnabled(e.target.checked); }} /> {t("android.checkAssets")}</label>
         <AssetPackPanel />
       </section>
-      <InferenceSettings blocked={blocked || busy} />
-      <section className="settings-section" style={{ marginTop: 16 }}>
+      </div>
+      <div hidden={category !== 2}><InferenceSettings blocked={blocked || busy} /></div>
+      <section hidden={category !== 3} className="settings-section">
         <h3 className="settings-section-title">{t("android.storageTitle")}</h3>
         <p className="settings-note">{t("android.storage")}</p>
         <span className="selectable" style={{ wordBreak: "break-all", fontSize: 11 }}>{storage?.data_dir}</span>
@@ -149,7 +162,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <button disabled={busy || blocked} onClick={() => void clean("cleanup_render_cache")}>{t("android.cleanCache")}</button>
         <button disabled={busy || blocked} onClick={() => void clean("cleanup_logs")}>{t("android.cleanLogs")}</button>
       </section>
-      {message && <p role="status" className="settings-note">{message}</p>}
+      {category === 3 && message && <p role="status" className="settings-note">{message}</p>}
     </div>
   </aside>;
 }

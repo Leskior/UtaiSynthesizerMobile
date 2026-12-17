@@ -3,7 +3,7 @@ pub mod android_runtime;
 #[cfg(target_os = "android")]
 mod android_policy;
 #[cfg(target_os = "android")]
-mod android_cpu;
+pub(crate) mod android_cpu;
 pub mod diffusion;
 pub mod engine;
 pub mod f0;
@@ -17,6 +17,10 @@ pub mod mel;
 pub mod midi_extract;
 pub mod nsf_hifigan;
 pub mod rvc;
+#[cfg(target_os = "android")]
+mod rvc_accel;
+#[cfg(target_os = "android")]
+mod rvc_recipe;
 pub mod score2cv;
 mod score2cv_dur_priors;
 mod score2cv_tables;

@@ -1,0 +1,9 @@
+# Mobile RVC developer tools
+
+These tools run on a development host, never in the Android APK. The production paths are Rust preprocessing and RVCT batch construction, and the Android ORT Java training loop.
+
+- `../build-ort-training-android.sh`: rebuild the Android ORT 1.24.3 training-enabled SDK under WSL/Linux. You need Linux NDK r27c, JDK 17, Android SDK platform 34, Ninja, protoc, Python and the matching populated ORT source and RE2 trees. The APK build consumes the matching `.so` files and the AAR's `classes.jar`, checks their pinned hashes, and must not mix stock inference-only binaries with the training JNI.
+- `export_generator.py`, `export_discriminator.py`, `graph_tools.py`: export and assemble the training graphs from a local desktop RVC v2 fixture and base weights. Run using the matching `utai_train` checkout on `PYTHONPATH`, Torch, ONNX, NumPy, librosa and a compatible ORT Training host build. `desktop_fixture.py` expects `../desktop-baseline/config.json` and `../desktop-baseline/slot/runs/baseline/{config.json,filelist.txt}`; WAVs, NPY, weights and specific data are local-only and not tracked. Use the same baseline to compare numerical output; a different fixture may require changes and yields different assets.
+- `test_generator.py`, `test_discriminator.py`, `test_alternation.py`: host comparison and paired G/D optimizer checkpoint replay. The scripts use generated fixture paths and are development checks, not a hermetic test suite.
+
+Version training packs independently of the APK. Before replacing a pack, check the eight file hashes, the crop-audio vs full-inference output names, and that both optimizer states resume together. Keep any private audio or checkpoints outside Git. See the [development record](../../../docs/ANDROID_DEVLOG_0.12.4.3.md) for what has actually been tested.

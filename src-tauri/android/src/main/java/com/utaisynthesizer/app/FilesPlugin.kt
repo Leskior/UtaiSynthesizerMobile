@@ -35,9 +35,59 @@ class DocumentArgs {
     var files: Array<String> = emptyArray()
 }
 
+@InvokeArg
+class ExternalUrlArgs {
+    lateinit var url: String
+}
+
+@InvokeArg
+class VocalRenderServiceArgs {
+    lateinit var token: String
+}
+
 @TauriPlugin
 class FilesPlugin(private val activity: Activity) : Plugin(activity) {
     private val resolver get() = activity.contentResolver
+
+    @Command
+    fun beginVocalRender(invoke: Invoke) {
+        val token = invoke.parseArgs(VocalRenderServiceArgs::class.java).token
+        activity.runOnUiThread {
+            RenderForegroundService.begin(activity.applicationContext, token, invoke)
+        }
+    }
+
+    @Command
+    fun endVocalRender(invoke: Invoke) {
+        val token = invoke.parseArgs(VocalRenderServiceArgs::class.java).token
+        activity.runOnUiThread {
+            RenderForegroundService.end(token)
+            invoke.resolve()
+        }
+    }
+
+    /** Hand web links to Android's browser/app resolver instead of a desktop shell command. */
+    @Command
+    fun openExternalUrl(invoke: Invoke) {
+        try {
+            val uri = Uri.parse(invoke.parseArgs(ExternalUrlArgs::class.java).url)
+            require((uri.scheme == "https" || uri.scheme == "http") && !uri.host.isNullOrBlank()) {
+                "Only absolute HTTP(S) links are supported"
+            }
+            activity.runOnUiThread {
+                try {
+                    activity.startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
+                        addCategory(Intent.CATEGORY_BROWSABLE)
+                    })
+                    invoke.resolve()
+                } catch (e: Exception) {
+                    invoke.reject(e.message ?: "Cannot open link in another app")
+                }
+            }
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: "Invalid web link")
+        }
+    }
 
     /** Own-process exit evidence is available without ADB on Android 11+; older versions keep logs. */
     @Command

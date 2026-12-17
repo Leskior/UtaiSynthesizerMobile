@@ -1,8 +1,8 @@
-# UtaiSynthesizer Mobile
+# UtaiSynthesizerMobile
 
-Release 0.12.4.1 adds render/download progress, touch fixes, startup update checks, CPU threading controls and an Android AutoTune compatibility fix. See the [release notes](docs/releases/v0.12.4.1.md) and [performance findings and validation limits](docs/ANDROID_PERFORMANCE_2026-11-03.md).
+Development build **0.12.4.3** adds experimental on-device RVC training and an updated mobile Studio. See the [development log](docs/ANDROID_DEVLOG_0.12.4.3.md) and [0.12.4.3 release notes](docs/releases/v0.12.4.3.md).
 
-[简体中文](README.zh-CN.md) · [Android user guide](docs/user-guide.en.md) · [License](LICENSE)
+[简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [Android user guide](docs/user-guide.en.md) · [License](LICENSE)
 
 An Android singing voice synthesis and audio workstation, based on [UtaiSynthesizer](https://github.com/yasoukyoku/UtaiSynthesizer). This repository develops the Android app for **arm64-v8a**, Android 7.0 / API 24 and later.
 
@@ -18,11 +18,15 @@ The app combines a React / TypeScript interface, Tauri Android bridges, Rust aud
 - Operation logs and diagnostic ZIP export from More → Logs.
 - Portrait, landscape, tablet and narrow screen layouts; the UTAI logo displays the app version.
 
-Python runtimes, local model training and operations requiring Python are excluded from the Android product. Import compatible ONNX models or complete UTAI ZIP packages. Raw PyTorch checkpoints and FAISS conversion are unsupported on the phone. Some inherited Rust types and reference scripts remain because they have not yet been fully separated from the inference code.
+## Experimental on-device training
+
+Open **Training** and select dry, unaccompanied vocals you have permission to use. The current mobile profile is **single-speaker RVC v2, 40 kHz, 768 features, batch size 1**. Android API 26+ is required for training. The app downloads a separate, SHA-256-verified training pack (512 MiB) from [Leskior/utai-mobile-runtimes](https://huggingface.co/datasets/Leskior/utai-mobile-runtimes), using HF Mirror by default. Models and training graphs are not built into the APK.
+
+Preprocessing runs on the phone and offers a file list and dataset ZIP. Training details show actual G/D loss and timing, memory and CPU usage. Choose **Stop** and wait for confirmation before exiting or upgrading if you want to save the current paired checkpoint. Native phone preprocessing and G/D updates are verified; completing export, checkpoint resume and inference playback on the same APK is still under test. Android does not ship Python, convert raw PyTorch checkpoints or build FAISS retrieval indexes.
 
 ## Status and documentation
 
-Download the signed **v0.12.4.1 Android ARM64 APK (25.72 MiB)** from [GitHub Releases](https://github.com/Leskior/UtaiSynthesizerMobile/releases/tag/android-v0.12.4.1). The source repository does not track APKs or private signing keys. Release artifacts and device verification are documented in [Android Release](docs/ANDROID_RELEASE.md); no app store submission is implied.
+See [GitHub Releases](https://github.com/Leskior/UtaiSynthesizerMobile/releases) for published APKs. Source updates and local test builds do not by themselves publish a GitHub Release. The repository does not track APKs or private signing keys. See [Android Release](docs/ANDROID_RELEASE.md) for signing and verification.
 
 - [Chinese project overview](README.zh-CN.md)
 - [Mobile layouts, screenshots and gestures](docs/ANDROID_MOBILE_UI.md)

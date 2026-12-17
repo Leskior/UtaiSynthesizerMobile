@@ -1842,6 +1842,29 @@ pub async fn run_autotune(
         .collect())
 }
 
+// Keep independently rendered blocks in a common amplitude domain. Both the base and any donor
+// are already scaled by the same base reference, so undo the scale after donor processing.
+fn commit_vocal_score_audio(
+    mut result: SynthesisResult,
+    output_path: String,
+    block_raw: bool,
+) -> Result<RenderedAudio, String> {
+    if !block_raw {
+        return commit_rendered_audio(result, output_path);
+    }
+    let peak = result.pre_norm_peak.ok_or_else(|| "RENDER_WRITE_FAILED: missing vocal block peak".to_owned())?;
+    let gain = (peak + 1e-9) / 0.92;
+    for sample in &mut result.audio {
+        *sample *= gain;
+    }
+    let sample_rate = result.sample_rate;
+    let buffer = crate::audio::AudioBuffer { samples: result.audio, sample_rate, channels: 1 };
+    // Callers give each block a unique path, then publish it only after this command resolves.
+    crate::audio::save_wav_f32(&PathBuf::from(&output_path), &buffer)
+        .map_err(|err| format!("RENDER_WRITE_FAILED: {err}"))?;
+    Ok(RenderedAudio { path: output_path, sample_rate })
+}
+
 #[tauri::command]
 pub async fn render_vocal_segment(
     app_handle: tauri::AppHandle,
@@ -1857,6 +1880,7 @@ pub async fn render_vocal_segment(
     formant_env: Vec<f32>,
     output_path: String,
     options: VocalRenderOptions,
+    block_raw: Option<bool>,
 ) -> Result<RenderedAudio, String> {
     let app = state.inner().clone();
     let _voice_guard = VoiceRunGuard::acquire()?; // held to the end of the render
@@ -1917,6 +1941,9 @@ pub async fn render_vocal_segment(
         "sovits" => VoiceBackendType::SoVits,
         other => return Err(format!("VOCAL_BACKEND_UNKNOWN: {} (sovits / rvc)", other)),
     };
+
+    #[cfg(target_os = "android")]
+    let render_service = crate::android_files::VocalRenderService::begin(&app_handle).await;
 
     // ── resolve the voice + ScoreToCV facts ── (Item-1: builds a REAL SovitsModel/RvcModel and drives the
     // SHARED quality path — decode_features/vc_decode — mirroring run_sovits/run_rvc's load flow.)
@@ -2168,6 +2195,9 @@ pub async fn render_vocal_segment(
             let cluster = resolve_cluster_asset(&app, &entry, &sv.spk_mix, sv.speaker_id, sv.cluster_ratio);
 
             tauri::async_runtime::spawn_blocking(move || {
+                let _voice_guard = _voice_guard;
+                #[cfg(target_os = "android")]
+                let _render_service = render_service;
                 let _progress_scope = crate::inference::render_progress::install(reporter, range_passes);
                 let cancel = || app.inference.voice_cancelled(run_epoch);
                 let score_ref: Vec<g2p::ScoreEvt> = score_owned
@@ -2316,7 +2346,7 @@ pub async fn render_vocal_segment(
                 }
                 if cancel() { return Err("CANCELLED".into()); }
                 crate::inference::render_progress::report("saving", 1.0, 0, 0);
-                commit_rendered_audio(result, output_path)
+                commit_vocal_score_audio(result, output_path, block_raw.unwrap_or(false))
             })
             .await
             .map_err(|e| format!("VOCAL_TASK_PANICKED: {}", e))?
@@ -2346,6 +2376,9 @@ pub async fn render_vocal_segment(
             let handle = app.inference.voice_handle(&voice_name).map_err(|e| e.to_string())?;
 
             tauri::async_runtime::spawn_blocking(move || {
+                let _voice_guard = _voice_guard;
+                #[cfg(target_os = "android")]
+                let _render_service = render_service;
                 let _progress_scope = crate::inference::render_progress::install(reporter, range_passes);
                 let cancel = || app.inference.voice_cancelled(run_epoch);
                 let score_ref: Vec<g2p::ScoreEvt> = score_owned
@@ -2470,7 +2503,7 @@ pub async fn render_vocal_segment(
                 }
                 if cancel() { return Err("CANCELLED".into()); }
                 crate::inference::render_progress::report("saving", 1.0, 0, 0);
-                commit_rendered_audio(result, output_path)
+                commit_vocal_score_audio(result, output_path, block_raw.unwrap_or(false))
             })
             .await
             .map_err(|e| format!("VOCAL_TASK_PANICKED: {}", e))?

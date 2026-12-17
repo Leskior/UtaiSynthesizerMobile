@@ -61,6 +61,7 @@ const EMIT = [
 const UNMAPPED_SNAPSHOT_S126 = [
   // ── backendError.ts 的文件头注明写「故意不在这张表里」的三类 ──────────────────
   "CANCELLED", // 取消哨兵:映射它会把用户的主动取消变成可见错误
+  "RVC_MOBILE_CANCELLED", // 移动 worker 内部哨兵：IPC 以 cancelled 状态而非错误报告。
   "CLEANUP_BUSY", // Settings 的内联 L() 表(该文件被承认的惯例)
   "VOCAL_ALIAS",
   "VOCAL_BAD_LANG",

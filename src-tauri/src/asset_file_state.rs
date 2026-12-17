@@ -6,6 +6,10 @@ pub fn installed(path: &Path) -> bool {
 }
 pub fn received(path: &Path, size: u64) -> u64 {
     if installed(path) { return size; }
+    part_received(path, size)
+}
+
+pub fn part_received(path: &Path, size: u64) -> u64 {
     let mut part = path.as_os_str().to_os_string();
     part.push(".part");
     std::fs::metadata(std::path::PathBuf::from(part))

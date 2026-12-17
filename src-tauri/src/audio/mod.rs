@@ -256,8 +256,9 @@ fn ffmpeg_decode_to_wav(ffmpeg: &Path, path: &Path, target_sr: Option<u32>) -> R
         // never just fails the run. (16→32-bit precision is handled at WAV-write time, separately.)
         Some(sr) => {
             let soxr = ["-af".to_string(), format!("aresample={sr}:resampler=soxr:precision=28")];
-            run(&soxr).or_else(|_| {
-                tracing::warn!("ffmpeg soxr resampler unavailable — falling back to swresample ({}Hz)", sr);
+            run(&soxr).or_else(|err| {
+                tracing::debug!(rate = sr, error = %err, "ffmpeg soxr attempt failed");
+                tracing::warn!("ffmpeg soxr attempt failed — retrying with swresample ({}Hz)", sr);
                 run(&["-ar".to_string(), sr.to_string()])
             })
         }

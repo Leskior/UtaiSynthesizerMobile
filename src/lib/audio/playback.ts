@@ -2,6 +2,7 @@ import { readFile } from "@tauri-apps/plugin-fs";
 import { FADER_MIN_DB } from "../constants";
 import { laneGroupId, laneReachesSeam, laneRowKey, laneVisiblePieces, msToTicks, segStretch, ticksToMs } from "./laneOps";
 import { ensureStretched } from "./stretchCache";
+import { createPlaybackContext, createPlaybackEnvelope, releasePlaybackSource, type PlaybackEnvelope } from "./playbackEnvelope";
 import { evalCurveAt } from "../f0eval";
 import { LOUDNESS_DB_RANGE } from "../vocalGeometry";
 import type { PitchCurve, Segment } from "../../types/project";
@@ -21,6 +22,7 @@ interface ScheduledSource {
   /** The lane ROW key (`laneRowKey`) — live per-row MUTE updates match on this (mute is row-scoped). */
   rowKey?: string;
   source: AudioBufferSourceNode;
+  envelope: PlaybackEnvelope;
   trackGain: GainNode;
   laneGain?: GainNode;
   fadeIn?: GainNode;
@@ -41,7 +43,7 @@ let scheduleTimeOrigin = 0;
 
 function getContext(): AudioContext {
   if (!audioCtx || audioCtx.state === "closed") {
-    audioCtx = new AudioContext();
+    audioCtx = createPlaybackContext();
   }
   if (audioCtx.state === "suspended") {
     audioCtx.resume();
@@ -54,7 +56,7 @@ function getContext(): AudioContext {
 // pitch editing isn't blind. Reuses THE singleton AudioContext above (never opens a second one — the §9.7
 // constraint). NOT the SVC voice/timbre; the real render is Phase 6. Separate nodes from the transport's
 // scheduledSources, so previewing never disturbs playback.
-let previewTone: { osc: OscillatorNode; gain: GainNode } | null = null;
+let previewTone: { osc: OscillatorNode; envelope: PlaybackEnvelope } | null = null;
 
 /** Warm-up handle for the vocal editor: create + resume THE shared AudioContext ahead of the first key
  *  click, so the initial preview isn't delayed by an on-gesture resume (that's the audible first-click lag).
@@ -70,27 +72,27 @@ export function playPreviewTone(hz: number, durationMs = 180): void {
   const osc = ctx.createOscillator();
   osc.type = "triangle";
   osc.frequency.value = Math.max(20, Math.min(20000, hz));
-  const gain = ctx.createGain();
   const now = ctx.currentTime;
-  const peak = 0.2;
-  gain.gain.setValueAtTime(0, now);
-  gain.gain.linearRampToValueAtTime(peak, now + 0.0025); // 2.5ms attack — snappy onset, still click-free
-  osc.connect(gain).connect(ctx.destination);
+  const duration = durationMs > 0 ? durationMs / 1000 : Infinity;
+  const volume = ctx.createGain();
+  volume.gain.value = 0.2;
+  const envelope = createPlaybackEnvelope(ctx, now, duration, 0.05);
+  osc.connect(envelope.node).connect(volume).connect(ctx.destination);
+  const tone = { osc, envelope };
+  previewTone = tone;
+  osc.onended = () => {
+    if (previewTone === tone) previewTone = null;
+  };
   osc.start(now);
-  if (durationMs > 0) {
-    const end = now + durationMs / 1000;
-    gain.gain.setValueAtTime(peak, Math.max(now + 0.0025, end - 0.05));
-    gain.gain.linearRampToValueAtTime(0, end); // 50ms release
-    osc.stop(end + 0.02);
-    const self = { osc, gain };
-    osc.onended = () => { if (previewTone === self) previewTone = null; };
-  }
-  previewTone = { osc, gain };
+  if (Number.isFinite(envelope.end)) osc.stop(envelope.end);
 }
 
 /** Live-retune the sustained preview tone (dragging a note's pitch), no re-trigger. */
 export function setPreviewToneHz(hz: number): void {
-  if (previewTone) previewTone.osc.frequency.setValueAtTime(Math.max(20, Math.min(20000, hz)), getContext().currentTime);
+  if (previewTone) {
+    const { osc } = previewTone;
+    osc.frequency.setTargetAtTime(Math.max(20, Math.min(20000, hz)), osc.context.currentTime, 0.003);
+  }
 }
 
 // Dev-only: on an HMR reload of THIS module, stop any sustained preview tone before the module var
@@ -100,15 +102,9 @@ if (import.meta.hot) import.meta.hot.dispose(() => stopPreviewTone());
 /** Stop the sustained preview tone with a short release, if any. */
 export function stopPreviewTone(): void {
   if (!previewTone) return;
-  const { osc, gain } = previewTone;
+  const { osc, envelope } = previewTone;
   previewTone = null;
-  try {
-    const now = getContext().currentTime;
-    gain.gain.cancelScheduledValues(now);
-    gain.gain.setValueAtTime(gain.gain.value, now);
-    gain.gain.linearRampToValueAtTime(0, now + 0.03);
-    osc.stop(now + 0.05);
-  } catch { /* already stopped */ }
+  releasePlaybackSource(osc, envelope);
 }
 
 /** In-flight decode dedup (S59 deposit-perf O1): the cache below stores only FINISHED AudioBuffers,
@@ -192,8 +188,8 @@ function prewarmScheduleSources(
 // OfflineAudioContext (playhead=0, snapshot mix, no live machinery). The FORMULA helpers are shared
 // (dbToLinear / clampPan / loudnessEnvNode / applyFadeIn / applyFadeOut + the laneOps/trackLayout
 // predicates), but the LOOP STRUCTURE exists in both files — any change to scheduling semantics here
-// (source selection, piece math, gain chain, crossfade gating) MUST be mirrored in exportMixdown.ts,
-// or the export stops matching what the user hears.
+// (source selection, piece math, mix envelopes, crossfade gating) MUST be mirrored in exportMixdown.ts.
+// The millisecond de-click envelope is specific to realtime playback and transport interruptions.
 export async function playAllTracks(
   tracks: Track[],
   audioFiles: Record<string, AudioTrackData>,
@@ -351,8 +347,8 @@ export async function playAllTracks(
             panner.pan.value = clampPan(lt.pan + lanePan);
 
             // Crossfade only the piece that TOUCHES a segment boundary against a neighbour clip carrying the
-            // SAME lane ROW (a genuine same-row overlap) — interior slice edges are hard cuts (no fade), and a
-            // trimmed-back edge that no longer reaches the boundary doesn't fade. Fades are isolated from
+            // SAME lane ROW (a genuine same-row overlap). Interior cut edges get only the short playback
+            // envelope below. Crossfades are isolated from
             // laneGain so live volume/mute changes don't fight the ramps (mirrors the original-audio branch).
             const fadeInNode = ctx.createGain();
             const fadeOutNode = ctx.createGain();
@@ -375,12 +371,13 @@ export async function playAllTracks(
             const source = ctx.createBufferSource();
             source.buffer = buf;
             const envNode = loudnessEnvNode(ctx, seg, playheadTick, tempo, now, startDelay, playDuration, seg.laneLoudness?.[group]);
-            const laneTail = source.connect(fadeInNode).connect(fadeOutNode);
+            const envelope = createPlaybackEnvelope(ctx, now + startDelay, playDuration);
+            const laneTail = source.connect(envelope.node).connect(fadeInNode).connect(fadeOutNode);
             (envNode ? laneTail.connect(envNode) : laneTail).connect(laneGainNode).connect(trackGainNode).connect(panner).connect(ctx.destination);
             source.onended = () => { if (gen !== playGeneration) return; endedCount++; if (schedulingDone && endedCount >= totalScheduled) onAllEnded(); };
             source.start(now + startDelay, audioOffset, playDuration);
             scheduledSources.push({
-              trackId: track.id, groupId, rowKey, source,
+              trackId: track.id, groupId, rowKey, source, envelope,
               trackGain: trackGainNode, laneGain: laneGainNode, panner,
               trackPan: lt.pan, lanePan,
               fadeIn: fadeInNode, fadeOut: fadeOutNode,
@@ -490,7 +487,8 @@ export async function playAllTracks(
       const source = ctx.createBufferSource();
       source.buffer = buf;
       const envNode = loudnessEnvNode(ctx, seg, playheadTick, tempo, now, startDelay, playDuration);
-      const origTail = source.connect(fadeInNode).connect(fadeOutNode);
+      const envelope = createPlaybackEnvelope(ctx, now + startDelay, playDuration);
+      const origTail = source.connect(envelope.node).connect(fadeInNode).connect(fadeOutNode);
       (envNode ? origTail.connect(envNode) : origTail).connect(trackGainNode).connect(panner).connect(ctx.destination);
 
       source.onended = () => {
@@ -504,7 +502,7 @@ export async function playAllTracks(
 
       source.start(now + startDelay, audioOffset, playDuration);
       scheduledSources.push({
-        trackId: track.id, source, trackGain: trackGainNode,
+        trackId: track.id, source, envelope, trackGain: trackGainNode,
         fadeIn: fadeInNode, fadeOut: fadeOutNode, panner,
         trackPan: lt.pan, lanePan: 0,
         silenced: !audible, laneSilenced: false,
@@ -536,7 +534,7 @@ export function stopPlayback() {
   // making pause jump back to the end. onAllEnded must fire only on a NATURAL end (no stopPlayback).
   playGeneration++;
   for (const s of scheduledSources) {
-    try { s.source.stop(); } catch { /* already stopped */ }
+    releasePlaybackSource(s.source, s.envelope);
   }
   scheduledSources = [];
 }

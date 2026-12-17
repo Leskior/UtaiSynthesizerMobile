@@ -1,5 +1,11 @@
 # Android 当前交接（2026-11-03）
 
+当前本地开发版本为 **0.12.4.3 / 12009**。本轮更改了「更多」的导航，修复空编曲页与「更多」页的多余滚动，并改善画笔试听与工程播放。每项修复的实现和验证见 [0.12.4.3 开发记录](ANDROID_DEVLOG_0.12.4.3.md)，GitHub 发布文案见 [0.12.4.3 发布草稿](releases/v0.12.4.3.md)。后续每项修复完成时同步更新这两份记录。
+
+2026-12-01 本地修复：帮助与社区/更新下载的外部链接已改用 Android `ACTION_VIEW`，失败显示提示并记录日志。源码修订为 0.12.4.2 / 12008，全前端 381 项通过、4 跳过，ARM64 独立 ReleaseCheck 构建与静态检查通过。当前无连接设备，跳转待真机验证；原发布私钥已从 Windows 应用包重定向目录找回、验证并恢复，另有 D 盘备份，正式构建已加历史证书检查。见 [链接修复记录](ANDROID_EXTERNAL_LINKS_2026-12-01.md) 与 [签名恢复记录](ANDROID_SIGNING_RECOVERY_2026-12-01.md)。以下 0.12.4.1 为已发布版本历史。
+
+恢复后已用原证书构建正式包 `releases/UtaiSynthesizer-0.12.4.2-arm64-v8a-release.apk`（26,972,109 字节；SHA-256 `31c46f29006a86bbc9837b74655294f86b02253b126089f380febd47588c5eba`）。包名 `com.utaisynthesizer.app`、原证书与 versionCode 12008 核对通过，可供旧正式版覆盖更新；未发布到 GitHub、未真机安装。
+
 0.12.4.1 发布内容：图标安全区、启动更新检查、下载状态、推理修复和触摸审计，并新增 [人声渲染进度](ANDROID_RENDER_PROGRESS.md)。正式包 versionCode 12007，SHA-256 `9acd477fc2b5b7c6510128b87419603d999140ab7fcfe9d5dc7b2927e492ce53`，见 [版本说明](releases/v0.12.4.1.md) 与 [Release 记录](ANDROID_RELEASE.md)。以下旧包测试保留原版本、散列与设备身份。
 
 ## 产品决策

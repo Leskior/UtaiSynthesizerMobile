@@ -3,3 +3,6 @@ data/dictionaries/*.tsv -text whitespace=blank-at-eol,blank-at-eof,space-before-
 
 # Android build scripts run under MSYS2/Linux shells.
 *.sh text eol=lf
+
+# Generated RVC graph fragments are binary; preserve every byte.
+src-tauri/src/inference/rvc_recipe/*.bin binary

@@ -1,4 +1,4 @@
-import { open } from "@tauri-apps/plugin-shell";
+import { openExternalUrl } from "./externalLinks";
 import i18n from "../i18n";
 import { useAppStore } from "../store/app";
 import { useMsstModelStore } from "../store/msst-models";
@@ -46,7 +46,7 @@ export function runAppUpdateCheck(automatic = false, signal?: AbortSignal): Prom
       });
       if (choice === "download") {
         const source = useMsstModelStore.getState();
-        await open(applyGhMirror(update.downloadUrl, source.ghMirror, source.ghPresets));
+        await openExternalUrl(applyGhMirror(update.downloadUrl, source.ghMirror, source.ghPresets));
       }
     } catch {
       // invoke logs network failures; background checks stay quiet when offline.

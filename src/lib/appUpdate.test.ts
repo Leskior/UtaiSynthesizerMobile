@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   gh: { ghMirror: { type: "custom" as const, customUrl: "https://mirror.example" }, ghPresets: [] },
 }));
 vi.mock("./invoke", () => ({ invoke: mocks.invoke }));
-vi.mock("@tauri-apps/plugin-shell", () => ({ open: mocks.open }));
+vi.mock("./externalLinks", () => ({ openExternalUrl: mocks.open }));
 vi.mock("../i18n", () => ({ default: { t: (key: string) => key } }));
 vi.mock("../store/app", () => ({ useAppStore: { getState: () => ({
   confirm: mocks.confirm, showConfirm: mocks.showConfirm, showToast: mocks.showToast,

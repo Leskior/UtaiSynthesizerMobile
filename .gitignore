@@ -5,6 +5,18 @@ target/
 # Build output
 dist/
 /releases/
+/.local-maintenance/
+/rvc-mobile-training-upload-*/
+/mobile-rvc-*-src.zip
+/pip-build-tracker-*/
+/pip-ephem-wheel-cache-*/
+/pip-install-*/
+/scripts/android/rvc-training/*-artifacts/
+/scripts/android/rvc-training/wsl-desktop-baseline/
+/scripts/android/rvc-training/*.onnx
+/scripts/android/rvc-training/*.onnx.data
+/scripts/android/rvc-training/*.npz
+/scripts/android/desktop-baseline/
 
 # Android release signing material must never enter source control.
 *.p12

@@ -191,6 +191,33 @@ pub fn highpass_48hz_16k(x: &[f32]) -> Result<Vec<f32>> {
     Ok(y.into_iter().map(|v| v as f32).collect())
 }
 
+// RVC training uses scipy.signal.butter(N=5, Wn=48, btype="high", fs=40000).
+// Coefficients printed with .17g using SciPy 1.17.1 in the validated preprocessing environment.
+const TRAINING_HP48_40K_B: [f64; 6] = [
+    0.98787439035885904,
+    -4.9393719517942953,
+    9.8787439035885907,
+    -9.8787439035885907,
+    4.9393719517942953,
+    -0.98787439035885904,
+];
+const TRAINING_HP48_40K_A: [f64; 6] = [
+    1.0,
+    -4.9756006391409224,
+    9.9026999560627988,
+    -9.8544937954619041,
+    4.9032902896909878,
+    -0.97589581112688828,
+];
+
+/// Apply the desktop RVC training high-pass to one complete 40 kHz recording.
+/// `scipy.signal.lfilter` starts at rest and runs once, before slicing. The output
+/// stays in f64 for slicing and normalization, as in `rvc/preprocess.py`.
+pub fn highpass_48hz_40k_training(x: &[f32]) -> Vec<f64> {
+    let x64: Vec<f64> = x.iter().map(|&sample| f64::from(sample)).collect();
+    lfilter_df2t(&TRAINING_HP48_40K_B, &TRAINING_HP48_40K_A, &x64, &[0.0; 5])
+}
+
 // ─── librosa.feature.rms + change_rms (RVC pipeline.py / so-vits utils.py) ──
 
 /// librosa.feature.rms(y, frame_length, hop_length) with the librosa DEFAULTS the originals
@@ -612,6 +639,54 @@ mod tests {
         }
         // too-short input must error like scipy (padlen check)
         assert!(filtfilt(&BUTTER_HP48_B, &BUTTER_HP48_A, &BUTTER_HP48_ZI, &vec![0.0; 18]).is_err());
+    }
+
+    #[test]
+    fn training_highpass_40k_matches_scipy_lfilter() {
+        // SciPy 1.17.1: b, a = signal.butter(5, 48, btype='high', fs=40000)
+        // y = signal.lfilter(b, a, np.array(x, dtype=np.float32))
+        let x = [0.5, -0.25, 0.0, 0.75, -1.0, 0.125, 0.5, 0.5, -0.125, 0.25, 0.0, -0.5];
+        let expected = [
+            0.49393719517942952,
+            -0.25902034945661834,
+            -0.0058787175651050429,
+            0.73509954263040445,
+            -1.0116863515516925,
+            0.12406794754172533,
+            0.49150348228029522,
+            0.47948411706657057,
+            -0.14980984100092082,
+            0.22398107173774284,
+            -0.028727586055926391,
+            -0.52230756981773996,
+        ];
+        let actual = highpass_48hz_40k_training(&x);
+        assert_eq!(actual.len(), expected.len());
+        for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+            assert!(
+                (actual - expected).abs() < 1e-12,
+                "sample {index}: {actual} != {expected}"
+            );
+        }
+        assert_eq!(highpass_48hz_40k_training(&x[..1]), vec![expected[0]]);
+        assert!(highpass_48hz_40k_training(&[]).is_empty());
+
+        // Check lfilter(b, a, np.ones(3200, dtype=np.float32)) with a wider tolerance:
+        // floating-point rounding differences accumulate in the direct-form feedback loop.
+        let step = highpass_48hz_40k_training(&[1.0; 3200]);
+        for (index, expected) in [
+            (127, -0.35844644775096601),
+            (399, 0.19646792966417093),
+            (799, -0.10559784224298185),
+            (1599, -0.0099340741119268161),
+            (3199, 0.00030062566163913118),
+        ] {
+            assert!(
+                (step[index] - expected).abs() < 1e-5,
+                "step sample {index}: {} != {expected}",
+                step[index]
+            );
+        }
     }
 
     // python: rng=np.random.RandomState(7); index=rng.randn(10,4).f32;

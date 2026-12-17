@@ -1,30 +1,42 @@
 import { useTranslation } from "react-i18next";
-import { useWorkspaceStore } from "../../store/workspace";
+import { useWorkspaceStore, type WorkspaceView } from "../../store/workspace";
 import { useAppStore } from "../../store/app";
 import { Icon } from "../common/Icon";
 import { openSegmentEditor } from "../../lib/workspaceActions";
+import { useStudioLabels } from "../../i18n/studio";
+import { useWorkspaceLayout } from "../../lib/useWorkspaceLayout";
+import type { CSSProperties } from "react";
 
 export function WorkspaceNavigation() {
   const { t } = useTranslation();
-  const { view, setView, setMoreOpen, moreOpen } = useWorkspaceStore();
+  const labels = useStudioLabels();
+  const { navigation } = useWorkspaceLayout();
+  const { view, setView } = useWorkspaceStore();
   const models = useAppStore(s => s.modelManagerOpen);
   const settings = useAppStore(s => s.settingsOpen);
   const logs = useAppStore(s => s.logViewerOpen);
-  const go = (target: "arrange" | "editor") => {
+  const go = (target: WorkspaceView) => {
     useAppStore.setState({ modelManagerOpen: false, settingsOpen: false, logViewerOpen: false });
-    setMoreOpen(false);
     setView(target);
     const app = useAppStore.getState();
     if (target === "arrange") app.setActivePane("timeline");
-    else if (app.vocalSegmentId || app.workflowSegmentId) app.setActivePane(app.vocalSegmentId ? "vocal" : "workflow");
-    else if (app.selectedSegment) openSegmentEditor(app.selectedSegment.trackId, app.selectedSegment.segmentId);
+    else if (target === "editor") {
+      const part = app.selectedSegment;
+      const open = app.vocalSegmentId ?? app.workflowSegmentId;
+      if (part && part.segmentId !== open) openSegmentEditor(part.trackId, part.segmentId);
+      else if (open) app.setActivePane(app.vocalSegmentId ? "vocal" : "workflow");
+    }
   };
-  const overlay = models || settings || logs || moreOpen;
+  const current = models ? "library" : settings || logs ? "more" : view;
+  const pages = ["arrange", "editor", "library", "lab", "more"] as const;
   return <nav className="workspace-nav" aria-label={t("mobile.workspaces")}>
-    <span className="workspace-rail-mark" aria-hidden="true">U<span>•</span></span>
-    <button className={!overlay && view === "arrange" ? "active" : ""} aria-current={!overlay && view === "arrange" ? "page" : undefined} onClick={() => go("arrange")}><Icon name="arrange" /><span>{t("mobile.arrange")}</span></button>
-    <button className={!overlay && view === "editor" ? "active" : ""} aria-current={!overlay && view === "editor" ? "page" : undefined} onClick={() => go("editor")}><Icon name="editor" /><span>{t("mobile.editor")}</span></button>
-    <button className={models ? "active" : ""} aria-current={models ? "page" : undefined} onClick={() => { setMoreOpen(false); useAppStore.setState({ modelManagerOpen: !models, settingsOpen: false, logViewerOpen: false }); }}><Icon name="library" /><span>{t("mobile.library")}</span></button>
-    <button className={moreOpen || settings || logs ? "active" : ""} aria-expanded={moreOpen} onClick={() => setMoreOpen(!moreOpen)}><Icon name="more" /><span>{t("mobile.more")}</span></button>
+    <div key={navigation} className="studio-tabs" style={{ "--tab": pages.indexOf(current) } as CSSProperties}>
+      <i aria-hidden="true" />
+      {pages.map(page => <button key={page} data-tab={page} className={current === page ? "active" : ""}
+        aria-current={current === page ? "page" : undefined}
+        onClick={() => page === "library" ? useAppStore.setState({ modelManagerOpen: true, settingsOpen: false, logViewerOpen: false }) : go(page)}>
+        <Icon name={page} size={21} /><span>{page === "lab" ? labels.lab : t(`mobile.${page}`)}</span>
+      </button>)}
+    </div>
   </nav>;
 }

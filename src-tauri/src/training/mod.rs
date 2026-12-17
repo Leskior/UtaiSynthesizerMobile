@@ -25,6 +25,8 @@ use crate::{Result, UtaiError};
 pub mod bundled_code;
 pub mod diagnostics;
 pub mod dsmanifest;
+pub mod mobile_batch;
+pub mod mobile_preprocess;
 pub mod resume_lock;
 pub mod tpool;
 pub mod tproject;

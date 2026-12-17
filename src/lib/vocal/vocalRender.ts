@@ -22,6 +22,8 @@ import { maybeShowErrorModal } from "../errorDisplay";
 import { logToBackend } from "../log";
 import { useVoiceModelStore } from "../../store/voice-models";
 import { contentSig, vocalParamsSig } from "../../store/history";
+import { getLoadEpoch } from "../project/projectFile";
+import { planVocalBlocks, VOCAL_FRAME_MS, type VocalBlockAudio, type VocalRenderBlock } from "./vocalBlocks";
 import type { Note, PitchCurve, NoteTransition, ProcessedOutput, Track, Segment, VocalTrackParams } from "../../types/project";
 
 /** Thrown by the global single-flight backstop — the caller shows a "busy" message instead of "failed". */
@@ -468,8 +470,97 @@ interface AudioFileInfo {
 }
 let vocalRunSeq = 0;
 
-/**
- * Render a vocal segment and deposit the baked stem as a processedOutputs overlay.
+let blockAudioEpoch = -1;
+let blockAudioRevision = 0;
+const blockAudio = new Map<string, VocalBlockAudio>();
+const blockListeners = new Set<() => void>();
+const MAX_CACHED_BLOCKS = 512;
+
+export function subscribeVocalBlocks(listener: () => void) {
+  blockListeners.add(listener);
+  return () => { blockListeners.delete(listener); };
+}
+
+export function vocalBlockRevision() { return blockAudioRevision; }
+
+function notifyVocalBlocks() {
+  blockAudioRevision++;
+  for (const listener of blockListeners) listener();
+}
+
+function resetBlockCache(epoch: number) {
+  if (blockAudioEpoch === epoch) return;
+  blockAudioEpoch = epoch;
+  blockAudio.clear();
+  notifyVocalBlocks();
+}
+
+function getBlockAudio(block: VocalRenderBlock): VocalBlockAudio | undefined {
+  return blockAudioEpoch === getLoadEpoch() ? blockAudio.get(block.key) : undefined;
+}
+
+function rememberBlock(block: VocalRenderBlock, audio: VocalBlockAudio) {
+  blockAudio.delete(block.key);
+  blockAudio.set(block.key, audio);
+  if (blockAudio.size > MAX_CACHED_BLOCKS) {
+    const eldest = blockAudio.keys().next().value;
+    if (eldest !== undefined) blockAudio.delete(eldest);
+  }
+  notifyVocalBlocks();
+}
+
+export interface VocalReadyRegion {
+  startMs: number;
+  endMs: number;
+  firstVoiceMs: number;
+  audio?: VocalBlockAudio;
+  sourceOffsetMs?: number;
+  gain?: number;
+}
+
+function scoreForVocalPart(track: Track, seg: Segment, tempo: number) {
+  if (seg.content.type !== "notes") return undefined;
+  const vp = track.vocalParams ?? DEFAULT_VOCAL_PARAMS;
+  return buildVocalScore(seg.content.notes, seg.content.pitchDev, tempo, vp.transition, vocalTokens(vp),
+    seg.content.paramCurves, vp.formant ?? 0, vp.langId);
+}
+
+export function vocalBlocksForPart(track: Track, seg: Segment, tempo: number): VocalRenderBlock[] {
+  const model = resolveTrackVoice(track);
+  const score = scoreForVocalPart(track, seg, tempo);
+  if (!model || !score || dictionarySig === null) return [];
+  return planVocalBlocks(score, JSON.stringify([model.path, vocalTrackSig(track, tempo)]));
+}
+
+export function vocalReadyRegions(
+  track: Track, seg: Segment, tempo: number, blocks: readonly VocalRenderBlock[], preferBlocks = false,
+): VocalReadyRegion[] {
+  const bake = currentVocalBake(track, seg, tempo);
+  // Keep the preview on its already-playing block when the assembled stem lands.
+  const useBlocks = preferBlocks && !bake?.windowSig && !bake?.offsetMs
+    && blocks.length > 1 && blocks.every((block) => getBlockAudio(block));
+  if (bake && !useBlocks) {
+    return [{ startMs: 0, endMs: msForVocalPart(seg, tempo), firstVoiceMs: 0, sourceOffsetMs: bake.offsetMs ?? 0,
+      audio: { path: bake.audioPath, durationMs: bake.totalDurationMs, peaks: bake.waveformPeaks ?? [] } }];
+  }
+  const largestReadyPeak = blocks.reduce((peak, block) => Math.max(peak, getBlockAudio(block)?.peak ?? 0), 0);
+  const gain = 0.92 / Math.max(1, largestReadyPeak);
+  return blocks.map((block) => {
+    let firstVoiceFrame = block.startFrame;
+    for (const triple of block.triples) {
+      if (triple.lyric !== "R") break;
+      firstVoiceFrame += triple.frames;
+    }
+    return { startMs: block.startFrame * VOCAL_FRAME_MS, endMs: block.endFrame * VOCAL_FRAME_MS,
+      firstVoiceMs: firstVoiceFrame * VOCAL_FRAME_MS, audio: getBlockAudio(block), gain };
+  });
+}
+
+export function msForVocalPart(seg: Segment, tempo: number): number {
+  return seg.durationTicks / msToTicks(1, tempo);
+}
+
+/** Render a vocal segment and deposit the baked stem as a processedOutputs overlay.
  *  - GLOBAL single-flight: only one vocal render at a time (the shared ORT engine +
  *    release_gpu_sessions_except would make concurrent renders evict each other mid-inference). Throws
  *    VOCAL_RENDER_BUSY as a backstop (the button also gates on useAppStore.vocalRenderActive).
@@ -495,8 +586,26 @@ export async function renderVocalSegment(req: {
   /** The render-input signature this bake corresponds to — stamped on the deposited lane so a later Play
    *  can skip re-rendering an unchanged segment (see vocalRenderSig / isVocalDirty). */
   renderedSig?: string;
+  documentEpoch?: number;
+  blocks?: VocalRenderBlock[];
+  preferredFrame?: number;
 }): Promise<void> {
   const { trackId, segmentId, laneLabel } = req;
+  const epoch = req.documentEpoch ?? getLoadEpoch();
+  const readLivePart = () => {
+    if (getLoadEpoch() !== epoch) return undefined;
+    const project = useProjectStore.getState();
+    const track = project.tracks.find((item) => item.id === trackId);
+    const segment = track?.segments.find((item) => item.id === segmentId);
+    return track && segment ? { track, segment, tempo: project.tempo } : undefined;
+  };
+  const requireCurrent = () => {
+    const live = readLivePart();
+    if (!live || (req.renderedSig && vocalRenderSig(live.track, live.segment, live.tempo) !== req.renderedSig)) {
+      throw new Error("CANCELLED");
+    }
+  };
+  requireCurrent();
   if (useAppStore.getState().vocalRenderActive) throw new Error(VOCAL_RENDER_BUSY);
   useAppStore.getState().setVocalRenderActive(true);
   useAppStore.getState().setRenderingVocalTrackId(trackId); // ② spinner on this track's header while rendering (§user)
@@ -504,21 +613,22 @@ export async function renderVocalSegment(req: {
   const progressStore = useVocalRenderStore.getState;
   progressStore().start(requestId, segmentId, useProjectStore.getState().tracks.find((t) => t.id === trackId)?.name ?? req.voiceName);
   let unlisten: UnlistenFn | undefined;
-  const checkCancelled = () => {
+  const checkDocumentAndCancellation = () => {
     if (progressStore().current?.requestId === requestId && progressStore().current?.cancelling) throw new Error("CANCELLED");
+    if (getLoadEpoch() !== epoch) throw new Error("CANCELLED");
+  };
+  const checkCancelled = () => {
+    checkDocumentAndCancellation();
+    requireCurrent();
   };
 
-  const seg = () =>
-    useProjectStore.getState().tracks.find((t) => t.id === trackId)?.segments.find((s) => s.id === segmentId);
-  const prevOutputs = seg()?.processedOutputs; // the current bake (if any) — kept while rendering, restored on failure
-  const deposit = (outs: ProcessedOutput[] | undefined) =>
-    useProjectStore.getState().replaceProcessedOutputs(trackId, segmentId, outs ?? []);
+  const prevOutputs = readLivePart()?.segment.processedOutputs;
+  const deposit = (outs: ProcessedOutput[]) =>
+    useProjectStore.getState().replaceProcessedOutputs(trackId, segmentId, outs);
 
-  // FIRST render (no bake yet) → loading placeholder for feedback; RE-render → keep the old bake playing
-  // until the new stem lands (mirrors the audio path — never wipe a good render before its replacement).
-  if (!prevOutputs || prevOutputs.length === 0) {
-    deposit([{ laneId: VOCAL_LANE_ID, laneLabel, group: laneLabel, audioPath: "", totalDurationMs: 0, waveformPeaks: [], outputNodeId: VOCAL_LANE_ID, loading: true }]);
-  }
+  // Keep the previous bake as a recovery artifact. Readiness readers only use audio with a current signature.
+  const pending: ProcessedOutput = { laneId: VOCAL_LANE_ID, laneLabel, group: laneLabel, audioPath: "", totalDurationMs: 0, waveformPeaks: [], outputNodeId: VOCAL_LANE_ID, loading: true };
+  if (!prevOutputs?.length) deposit([pending]);
   try {
     // Register before invoking: even the first loading event belongs to this invocation.
     try {
@@ -532,30 +642,76 @@ export async function renderVocalSegment(req: {
     });
     const outputPath = `${raw.replace(/\\/g, "/")}/vocal.wav`;
     checkCancelled();
-    // S66/O5: Rust writes the wav to outputPath and returns just the path (the old samples-JSON
-    // response + save_temp_audio write-back peaked at ~200MB of IPC per render).
-    await invoke<{ path: string; sample_rate: number }>("render_vocal_segment", {
-      voiceName: req.voiceName,
-      modelPath: req.modelPath,
-      nodeId: segmentId,
-      requestId,
-      score: req.triples,
-      f0Cents: req.f0Cents,
-      f0Voiced: req.f0Voiced,
-      loudnessEnv: req.loudnessEnv,
-      formantEnv: req.formantEnv,
-      outputPath,
-      options: req.options,
-    });
+    const invokeRender = (input: Pick<typeof req, "triples" | "f0Cents" | "f0Voiced" | "loudnessEnv" | "formantEnv">, path: string, blockRaw = false) =>
+      invoke<{ path: string; sample_rate: number }>("render_vocal_segment", {
+        voiceName: req.voiceName,
+        modelPath: req.modelPath,
+        nodeId: segmentId,
+        requestId,
+        score: input.triples,
+        f0Cents: input.f0Cents,
+        f0Voiced: input.f0Voiced,
+        loudnessEnv: input.loudnessEnv,
+        formantEnv: input.formantEnv,
+        outputPath: path,
+        options: req.options,
+        blockRaw,
+      });
+    const blocks = req.blocks ?? [];
+    resetBlockCache(epoch);
+    if (blocks.length > 1) {
+      let first = blocks.findIndex((block) => block.endFrame > (req.preferredFrame ?? 0));
+      if (first < 0) first = 0;
+      const ready = new Map<VocalRenderBlock, VocalBlockAudio>();
+      let reused = 0;
+      let rendered = 0;
+      for (const block of [...blocks.slice(first), ...blocks.slice(0, first)]) {
+        checkCancelled();
+        let audio = getBlockAudio(block);
+        if (audio) {
+          reused++;
+        } else {
+          const path = `${outputPath.slice(0, -4)}-block-${block.startFrame}.wav`;
+          await invokeRender(block, path, true);
+          checkDocumentAndCancellation();
+          const info = await invoke<AudioFileInfo>("load_audio_file", { path });
+          checkDocumentAndCancellation();
+          // The block key carries its complete render input. Keep the completed block if another
+          // edit superseded the stem while this block was rendering, so its successor can reuse it.
+          audio = { path, durationMs: info.duration_ms, peaks: info.peaks, peak: info.peaks.reduce((peak, value) => Math.max(peak, value), 0) };
+          rememberBlock(block, audio);
+          rendered++;
+        }
+        ready.set(block, audio);
+      }
+      checkCancelled();
+      logToBackend("info", `[vocal-blocks] ${blocks.length} blocks, ${rendered} rendered, ${reused} reused`);
+      await invoke("assemble_vocal_blocks", {
+        outputPath,
+        totalFrames: req.triples.reduce((sum, triple) => sum + triple.frames, 0),
+        blocks: blocks.map((block) => ({
+          path: ready.get(block)!.path,
+          start_frame: block.startFrame,
+          end_frame: block.endFrame,
+        })),
+      });
+    } else {
+      await invokeRender(req, outputPath);
+    }
     checkCancelled();
     progressStore().update({ request_id: requestId, node_id: segmentId, stage: "waveform", progress: 0.99, pass: 0, passes: 0, chunk: 0, chunks: 0 });
     const info = await invoke<AudioFileInfo>("load_audio_file", { path: outputPath });
     checkCancelled();
-    if (seg()) {
-      deposit([{ laneId: VOCAL_LANE_ID, laneLabel, group: laneLabel, audioPath: outputPath, totalDurationMs: info.duration_ms, waveformPeaks: info.peaks, outputNodeId: VOCAL_LANE_ID, renderedSig: req.renderedSig }]);
+    const live = readLivePart();
+    if (live) {
+      const otherLanes = (live.segment.processedOutputs ?? []).filter((output) => output.laneId !== VOCAL_LANE_ID);
+      deposit([...otherLanes, { laneId: VOCAL_LANE_ID, laneLabel, group: laneLabel, audioPath: outputPath, totalDurationMs: info.duration_ms, waveformPeaks: info.peaks, outputNodeId: VOCAL_LANE_ID, renderedSig: req.renderedSig }]);
     }
   } catch (e) {
-    if (seg()) deposit(prevOutputs); // restore the prior bake (re-render) or clear the first-render spinner
+    const live = readLivePart();
+    if (live?.segment.processedOutputs?.includes(pending)) {
+      deposit(live.segment.processedOutputs.filter((output) => output !== pending));
+    }
     throw e;
   } finally {
     unlisten?.();
@@ -577,6 +733,15 @@ export async function renderVocalSegment(req: {
  *  Reuses the history helpers (single source — never fork a sig). */
 export function vocalRenderSig(track: Track, seg: Segment, tempo: number): string {
   return `${contentSig(seg.content)}|${vocalTrackSig(track, tempo)}`;
+}
+
+/** Only expose audio whose signature matches the score currently shown in the editor. */
+export function currentVocalBake(track: Track, seg: Segment, tempo: number): ProcessedOutput | undefined {
+  if (dictionarySig === null || !resolveTrackVoice(track)) return undefined;
+  const bake = seg.processedOutputs?.find((output) => output.laneId === VOCAL_LANE_ID && !output.loading && output.audioPath);
+  if (!bake) return undefined;
+  const signature = vocalRenderSig(track, seg, tempo);
+  return bake.renderedSig === signature || bake.windowSig === signature ? bake : undefined;
 }
 
 /** The TRACK-level + tempo terms of vocalRenderSig, alone (no segment content). S61 copy/paste uses it
@@ -1148,8 +1313,9 @@ export function stampSplitWindowSigs(trackId: string, segIds: string[], tempo: n
 /** Resolve a track's singer + build its score + invoke the render, stamping the render-input sig on the
  *  deposit. The ONE render code path (the sidebar button and the Play batch both call this). Throws
  *  VOCAL_NO_VOICE / VOCAL_EMPTY (caller maps to a toast); VOCAL_RENDER_BUSY bubbles from renderVocalSegment. */
-export async function renderVocalPart(track: Track, seg: Segment, tempo: number, laneLabel: string): Promise<void> {
+export async function renderVocalPart(track: Track, seg: Segment, tempo: number, laneLabel: string, preferredFrame?: number): Promise<void> {
   if (seg.content.type !== "notes") return;
+  const documentEpoch = getLoadEpoch();
   const vp = track.vocalParams ?? DEFAULT_VOCAL_PARAMS;
   const entry = useVoiceModelStore.getState().models[vp.backend]?.find((m) => m.name === track.voiceModel);
   if (!entry) throw new Error(VOCAL_NO_VOICE);
@@ -1157,17 +1323,27 @@ export async function renderVocalPart(track: Track, seg: Segment, tempo: number,
   // sig rides the `.usp`. Resolving the fingerprint first is what stops a placeholder from being
   // written to disk, where it would never match again and re-render on every Play forever.
   await ensureDictionarySig();
-  const { triples, f0Cents, f0Voiced, loudnessEnv, formantEnv } = buildVocalScore(
-    seg.content.notes, seg.content.pitchDev, tempo, vp.transition, vocalTokens(vp),
-    seg.content.paramCurves, vp.formant ?? 0, vp.langId,
-  );
+  const score = scoreForVocalPart(track, seg, tempo)!;
+  const { triples, f0Cents, f0Voiced, loudnessEnv, formantEnv } = score;
   // Nothing to sing → say so, LOUDLY. A segment whose triples are ALL rests would otherwise render
   // successfully and deposit a bake of pure silence with no mark anywhere: a rest can never be OOV (Rust
   // validates the canonical `R` we send) and is deliberately excluded from the short/dropped channels.
   // That is one keystroke away now — the rest token is free text, and `a` is the default lyric of five of
   // the seven languages — so "the whole track went quiet and nothing told me why" has to be impossible.
   // (Pre-S88 an all-`R` segment did exactly that; the knob only made it reachable.)
-  if (!triples.some((t) => t.lyric !== "R")) throw new Error(VOCAL_EMPTY);
+  if (!triples.some((triple) => triple.lyric !== "R")) {
+    const current = useProjectStore.getState();
+    const liveTrack = current.tracks.find((candidate) => candidate.id === track.id);
+    const liveSegment = liveTrack?.segments.find((candidate) => candidate.id === seg.id);
+    if (documentEpoch === getLoadEpoch() && liveTrack && liveSegment
+      && vocalRenderSig(liveTrack, liveSegment, current.tempo) === vocalRenderSig(track, seg, tempo)) {
+      const outputs = liveSegment.processedOutputs;
+      if (outputs?.some((output) => output.laneId === VOCAL_LANE_ID)) {
+        current.replaceProcessedOutputs(track.id, seg.id, outputs.filter((output) => output.laneId !== VOCAL_LANE_ID));
+      }
+    }
+    throw new Error(VOCAL_EMPTY);
+  }
   await renderVocalSegment({
     trackId: track.id,
     segmentId: seg.id,
@@ -1181,6 +1357,9 @@ export async function renderVocalPart(track: Track, seg: Segment, tempo: number,
     formantEnv,
     options: vocalRenderOptions(vp),
     renderedSig: vocalRenderSig(track, seg, tempo),
+    documentEpoch,
+    preferredFrame,
+    blocks: planVocalBlocks(score, JSON.stringify([entry.path, vocalTrackSig(track, tempo)])),
   });
 }
 
@@ -1227,7 +1406,11 @@ export function isVocalDirty(track: Track, seg: Segment, tempo: number): boolean
   // the safe direction — Play serves the existing bake and the next Play re-checks for real; the
   // unsafe direction would be declaring every segment dirty on every boot.
   if (dictionarySig === null) return false;
-  if (!bake) return true;
+  if (!bake) {
+    const vp = track.vocalParams;
+    return buildScoreTriples(seg.content.notes, tempo, vocalTokens(vp), vp.langId).triples
+      .some((triple) => triple.lyric !== "R");
+  }
   // ② DUAL-SIG acceptance (§user: split is not a re-render). A carried SPLIT-WINDOW bake keeps the PARENT's
   // whole-stem `renderedSig` but is windowed to this half; `windowSig` is THIS half's own content sig (stamped
   // by stampSplitWindowSigs). Accept when EITHER matches the current content: `renderedSig` matches after an
