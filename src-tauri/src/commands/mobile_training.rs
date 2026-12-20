@@ -5,6 +5,7 @@ use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use crate::AppState;
+use crate::training::mobile_batch::MEL_TARGET_REVISION;
 
 #[tauri::command]
 pub async fn get_rvc_mobile_capabilities(
@@ -554,7 +555,7 @@ pub async fn start_rvc_mobile_training(
                 std::fs::create_dir_all(&checkpoint_dir).map_err(|e| format!("RVC_MOBILE_RUN_DIR_FAILED: {e}"))?;
                 write_mobile_run_manifest(&run_dir, &serde_json::json!({
                     "version":1,"runId":run_id,"datasetId":dataset_id,"modelName":model_name,
-                    "profileId":"rvc-v2-40k-768","targetSteps":steps,"state":"running",
+                    "profileId":"rvc-v2-40k-768","melTargetRevision":MEL_TARGET_REVISION,"targetSteps":steps,"state":"running",
                 }))?;
                  let loading_started = std::time::Instant::now();
                  let opened: serde_json::Value = tauri::async_runtime::block_on(crate::android_training::call_with_timeout(
@@ -566,7 +567,8 @@ pub async fn start_rvc_mobile_training(
                 ))?;
                  let committed = opened["step"].as_u64().ok_or("RVC_MOBILE_CHECKPOINT_STEP_MISSING")? as usize;
                  if committed > steps { return Err("RVC_MOBILE_CHECKPOINT_STEP_INVALID".into()); }
-                 tracing::info!(run = %run_id, committed, steps, elapsed_ms = loading_started.elapsed().as_millis() as u64, "mobile RVC training graphs loaded");
+                  tracing::info!(run = %run_id, committed, steps, mel_target_revision = MEL_TARGET_REVISION,
+                      elapsed_ms = loading_started.elapsed().as_millis() as u64, "mobile RVC training graphs loaded");
                 worker.update(|s| { s.completed=committed; });
                 for step in committed..steps {
                     if worker.checkpoint() { return Err("RVC_MOBILE_CANCELLED".into()); }
@@ -614,7 +616,7 @@ pub async fn start_rvc_mobile_training(
                     .map_err(|e| format!("RVC_MOBILE_MODEL_IMPORT_FAILED: {e}"))?;
                 write_mobile_run_manifest(&run_dir, &serde_json::json!({"version":1,"runId":run_id,
                     "datasetId":dataset_id,"modelName":model_name,"steps":steps,
-                    "targetSteps":steps,"profileId":"rvc-v2-40k-768","state":"ready"}))?;
+                    "targetSteps":steps,"profileId":"rvc-v2-40k-768","melTargetRevision":MEL_TARGET_REVISION,"state":"ready"}))?;
                 Ok(())
             })();
             let cancelled = result.as_ref().err().is_some_and(|error| error == "RVC_MOBILE_CANCELLED");
@@ -629,7 +631,7 @@ pub async fn start_rvc_mobile_training(
                 Err(error) if error == "RVC_MOBILE_CANCELLED" => {
                     let _ = write_mobile_run_manifest(&run_dir, &serde_json::json!({"version":1,"runId":run_id,
                         "datasetId":dataset_id,"modelName":model_name,"targetSteps":steps,
-                        "profileId":"rvc-v2-40k-768","state":"paused"}));
+                        "profileId":"rvc-v2-40k-768","melTargetRevision":MEL_TARGET_REVISION,"state":"paused"}));
                     worker.update(|s| { s.state="cancelled".into(); s.stage="cancelled".into(); });
                 }
                 Err(error) => {
@@ -637,7 +639,7 @@ pub async fn start_rvc_mobile_training(
                     tracing::error!("mobile RVC training job {} failed: {}", run_id, error);
                     let _ = write_mobile_run_manifest(&run_dir, &serde_json::json!({"version":1,"runId":run_id,
                         "datasetId":dataset_id,"modelName":model_name,"targetSteps":steps,
-                        "profileId":"rvc-v2-40k-768","state":"failed","errorCode":code}));
+                        "profileId":"rvc-v2-40k-768","melTargetRevision":MEL_TARGET_REVISION,"state":"failed","errorCode":code}));
                     worker.update(|s| { s.state="failed".into(); s.stage="failed".into(); s.error_code=Some(code); });
                 }
             }
@@ -665,8 +667,11 @@ fn find_resumable_mobile_run(runs_root: &Path, dataset_id: &str, model_name: &st
         if run_id.contains('/') || run_id.contains('\\') { continue; }
         let Some(manifest) = std::fs::read(path.join("run.json")).ok()
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok()) else { continue };
+        // Keep old checkpoints on disk, but don't reuse weights or optimizer state
+        // trained against a different target (including unversioned legacy runs).
         if manifest["version"] != 1 || manifest["datasetId"] != dataset_id
-            || manifest["modelName"] != model_name || manifest["state"] == "ready" { continue; }
+            || manifest["modelName"] != model_name || manifest["state"] == "ready"
+            || manifest["melTargetRevision"] != MEL_TARGET_REVISION { continue; }
         let checkpoint_manifest = path.join("checkpoints/latest.properties");
         let Ok(text) = std::fs::read_to_string(&checkpoint_manifest) else { continue };
         let mut step = None;
@@ -726,4 +731,32 @@ fn verify_mobile_dataset(dataset: &Path) -> Result<usize, String> {
         if entry["sha256"].as_str() != Some(hash.as_str()) { return Err("RVC_MOBILE_DATASET_HASH_MISMATCH".into()); }
     }
     validate_preprocessed_product_sets(&canonical_root)
+}
+
+#[cfg(test)]
+mod checkpoint_tests {
+    use super::{find_resumable_mobile_run, MEL_TARGET_REVISION};
+
+    #[test]
+    fn ignores_legacy_checkpoints_without_erasing_them() {
+        let root = std::env::temp_dir().join(format!("utai-mel-resume-{}", uuid::Uuid::new_v4()));
+        let write_run = |id: &str, revision: Option<&str>| {
+            let dir = root.join(id);
+            let checkpoints = dir.join("checkpoints");
+            std::fs::create_dir_all(&checkpoints).unwrap();
+            let mut run = serde_json::json!({"version":1,"datasetId":"dataset-1","modelName":"voice","state":"paused"});
+            if let Some(revision) = revision { run["melTargetRevision"] = revision.into(); }
+            std::fs::write(dir.join("run.json"), serde_json::to_vec(&run).unwrap()).unwrap();
+            std::fs::write(checkpoints.join("latest.properties"), "step=8\nG=G.ckpt\nD=D.ckpt\n").unwrap();
+            std::fs::write(checkpoints.join("G.ckpt"), b"G").unwrap();
+            std::fs::write(checkpoints.join("D.ckpt"), b"D").unwrap();
+        };
+        write_run("legacy", None);
+        write_run("other", Some("another-objective"));
+        assert_eq!(find_resumable_mobile_run(&root, "dataset-1", "voice"), None);
+        write_run("fixed", Some(MEL_TARGET_REVISION));
+        assert_eq!(find_resumable_mobile_run(&root, "dataset-1", "voice"), Some(("fixed".into(), 8)));
+        assert_eq!(std::fs::read(root.join("legacy/checkpoints/G.ckpt")).unwrap(), b"G");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

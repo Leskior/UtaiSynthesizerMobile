@@ -19,6 +19,7 @@
 ## 使用和开发
 
 - [0.12.4.3 开发记录与真机验收边界](docs/ANDROID_DEVLOG_0.12.4.3.md)
+- [手机 RVC 训练沙沙声修复与真机验证](docs/ANDROID_RVC_MEL_TARGET.md)
 - [0.12.4.3 发布说明草稿](docs/releases/v0.12.4.3.md)
 - [0.12.4.1 发布说明](docs/releases/v0.12.4.1.md)
 - [人声渲染进度、修补轮次与取消](docs/ANDROID_RENDER_PROGRESS.md)

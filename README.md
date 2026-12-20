@@ -24,6 +24,8 @@ Open **Training** and select dry, unaccompanied vocals you have permission to us
 
 Preprocessing runs on the phone and offers a file list and dataset ZIP. Training details show actual G/D loss and timing, memory and CPU usage. Choose **Stop** and wait for confirmation before exiting or upgrading if you want to save the current paired checkpoint. Native phone preprocessing and G/D updates are verified; completing export, checkpoint resume and inference playback on the same APK is still under test. Android does not ship Python, convert raw PyTorch checkpoints or build FAISS retrieval indexes.
 
+The [Android RVC Mel fix](docs/ANDROID_RVC_MEL_TARGET.md) corrects a training issue that could turn voiced output into hiss. Start a fresh run with the same preprocessed dataset rather than resuming a checkpoint trained against the legacy target.
+
 ## Status and documentation
 
 See [GitHub Releases](https://github.com/Leskior/UtaiSynthesizerMobile/releases) for published APKs. Source updates and local test builds do not by themselves publish a GitHub Release. The repository does not track APKs or private signing keys. See [Android Release](docs/ANDROID_RELEASE.md) for signing and verification.

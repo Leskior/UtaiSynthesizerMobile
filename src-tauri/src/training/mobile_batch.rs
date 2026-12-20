@@ -8,6 +8,7 @@ use rustfft::{num_complex::Complex, FftPlanner};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 const SAMPLE_RATE: usize = 40_000;
 const N_FFT: usize = 2_048;
@@ -17,6 +18,8 @@ const SEGMENT_SAMPLES: usize = 12_800;
 const SEGMENT_FRAMES: usize = SEGMENT_SAMPLES / HOP;
 const LATENT_CHANNELS: usize = 192;
 const BATCH_MAGIC: u32 = 0x5256_4354;
+pub(crate) const MEL_TARGET_REVISION: &str = "desktop-slaney-full-spec-v1";
+const SPEC_BINS: usize = N_FFT / 2 + 1;
 
 fn hz_to_slaney_mel(hz: f64) -> f64 {
     const MIN_LOG_HZ: f64 = 1_000.0;
@@ -30,33 +33,56 @@ fn hz_to_slaney_mel(hz: f64) -> f64 {
     }
 }
 
-fn slaney_mel_basis() -> Vec<f32> {
-    let bins = N_FFT / 2 + 1;
-    let mel_min = hz_to_slaney_mel(0.0);
-    let mel_max = hz_to_slaney_mel(SAMPLE_RATE as f64 / 2.0);
-    let mel_points: Vec<f64> = (0..MEL_BINS + 2)
-        .map(|i| mel_min + (mel_max - mel_min) * i as f64 / (MEL_BINS + 1) as f64)
-        .collect();
-    let bin_mels: Vec<f64> = (0..bins)
-        .map(|bin| hz_to_slaney_mel(bin as f64 * SAMPLE_RATE as f64 / N_FFT as f64))
-        .collect();
-    let mut basis = vec![0.0f32; MEL_BINS * bins];
-    for mel in 0..MEL_BINS {
-        let lower = mel_points[mel];
-        let center = mel_points[mel + 1];
-        let upper = mel_points[mel + 2];
-        let enorm = 2.0 / (upper - lower);
-        for bin in 0..bins {
-            // librosa.filters.mel constructs triangles after mapping FFT-bin
-            // frequencies into Slaney mel coordinates, then applies Slaney area
-            // normalization 2 / (upper_mel - lower_mel).
-            let bin_mel = bin_mels[bin];
-            let rising = (bin_mel - lower) / (center - lower);
-            let falling = (upper - bin_mel) / (upper - center);
-            basis[mel * bins + bin] = (rising.min(falling).max(0.0) * enorm) as f32;
+fn slaney_mel_to_hz(mel: f64) -> f64 {
+    if mel >= 15.0 {
+        1_000.0 * ((mel - 15.0) * 0.068_751_777_420_949_12).exp()
+    } else {
+        mel * (200.0 / 3.0)
+    }
+}
+
+fn desktop_mel_basis() -> &'static [Vec<(usize, f32)>] {
+    static BASIS: OnceLock<Vec<Vec<(usize, f32)>>> = OnceLock::new();
+    BASIS.get_or_init(|| {
+        let mel_max = hz_to_slaney_mel(SAMPLE_RATE as f64 / 2.0);
+        let edges: Vec<_> = (0..MEL_BINS + 2)
+            .map(|i| slaney_mel_to_hz(i as f64 * mel_max / (MEL_BINS + 1) as f64))
+            .collect();
+        edges.windows(3).map(|edge| {
+            let (lo, mid, hi) = (edge[0], edge[1], edge[2]);
+            let area = 2.0 / (hi - lo);
+            (0..SPEC_BINS).filter_map(|bin| {
+                let hz = bin as f64 * SAMPLE_RATE as f64 / N_FFT as f64;
+                // librosa stores the triangle in float32 before Slaney area normalization.
+                let triangle = ((hz - lo) / (mid - lo)).min((hi - hz) / (hi - mid)) as f32;
+                (triangle > 0.0).then_some((bin, (f64::from(triangle) * area) as f32))
+            }).collect()
+        }).collect()
+    })
+}
+
+/// Match desktop `spec_to_mel_torch` + `slice_segments` on the already-computed
+/// full-utterance magnitude spectrogram. Mel projection and log are per-frame:
+/// evaluate only the selected frame columns, without creating another STFT.
+fn desktop_target_mel(spec: &[f32], frames: usize, start: usize) -> Result<Vec<f32>, String> {
+    if SPEC_BINS.checked_mul(frames) != Some(spec.len())
+        || frames.checked_sub(SEGMENT_FRAMES).map_or(true, |max_start| start > max_start) {
+        return Err("RVC_MOBILE_BATCH_MEL_SPEC_GEOMETRY_INVALID".into());
+    }
+    let mut target = vec![0.0f32; MEL_BINS * SEGMENT_FRAMES];
+    for (band, weights) in target.chunks_exact_mut(SEGMENT_FRAMES).zip(desktop_mel_basis()) {
+        for &(bin, weight) in weights {
+            let begin = bin * frames + start;
+            for (value, &magnitude) in band.iter_mut().zip(&spec[begin..begin + SEGMENT_FRAMES]) {
+                *value += weight * magnitude;
+            }
+        }
+        for value in band {
+            if !value.is_finite() { return Err("RVC_MOBILE_BATCH_MEL_NONFINITE".into()); }
+            *value = value.max(1e-5).ln();
         }
     }
-    basis
+    Ok(target)
 }
 
 struct Tensor<'a> {
@@ -212,27 +238,7 @@ fn make_tensors(dataset: &Path, speaker: i64) -> Result<Vec<Tensor<'static>>, St
             let available = (audio.len() - audio_start).min(SEGMENT_SAMPLES);
             audio_slice[..available].copy_from_slice(&audio[audio_start..audio_start + available]);
         }
-        // Desktop mel_spectrogram_torch is applied to the already cropped
-        // 12,800-sample audio segment with center=false (after its own reflect
-        // padding). Computing these frames from the full utterance would pull
-        // neighboring audio across the crop boundary and produce a different
-        // training target even though the frame indices look aligned.
-        let (mel_frames, segment_spec) = linear_spectrogram(&audio_slice)?;
-        if mel_frames != SEGMENT_FRAMES {
-            return Err(format!("RVC_MOBILE_BATCH_MEL_FRAME_COUNT_INVALID:{mel_frames}"));
-        }
-        let mel_basis = slaney_mel_basis();
-        let mut target_mel = vec![0.0f32; MEL_BINS * SEGMENT_FRAMES];
-        for mel in 0..MEL_BINS {
-            for frame in 0..SEGMENT_FRAMES {
-                let mut value = 0.0f32;
-                for bin in 0..=N_FFT / 2 {
-                    value += mel_basis[mel * (N_FFT / 2 + 1) + bin]
-                        * segment_spec[bin * SEGMENT_FRAMES + frame];
-                }
-                target_mel[mel * SEGMENT_FRAMES + frame] = value.max(1e-5).ln();
-            }
-        }
+        let target_mel = desktop_target_mel(&aligned_spec, frames, segment_start)?;
         let mut posterior_noise = vec![0.0f32; LATENT_CHANNELS * frames];
         for value in &mut posterior_noise { *value = StandardNormal.sample(&mut rng); }
         let inference_noise = posterior_noise.iter().map(|value| value * 0.66666).collect::<Vec<_>>();
@@ -277,4 +283,37 @@ pub fn build_batch(dataset: &Path, speaker: i64, destination: &Path) -> Result<P
     let tensors = make_tensors(dataset, speaker)?;
     write_batch(destination, tensors)?;
     Ok(destination.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projected_crop_matches_desktop_slaney_reference() {
+        let frames = 43;
+        let spec: Vec<_> = (0..SPEC_BINS).flat_map(|bin| (0..frames).map(move |t| {
+            if t == 7 { 0.0 } else { ((bin % 13) + 1) as f32 * (t + 1) as f32 / 16.0 }
+        })).collect();
+        let target = desktop_target_mel(&spec, frames, 5).unwrap();
+        assert_eq!(target.len(), MEL_BINS * SEGMENT_FRAMES);
+        // Reference: Hz-domain Slaney float32 weights × spec, log-clamp, then columns 5..37.
+        for (band, t, expected) in [
+            (0, 0, -3.049342), (16, 1, -3.032143), (38, 4, -1.063781),
+            (62, 12, -0.805472), (98, 25, -0.366702), (124, 31, -0.195786),
+            (40, 2, -11.512925),
+        ] {
+            let actual = target[band * SEGMENT_FRAMES + t];
+            assert!((actual - expected).abs() < 5e-6, "band={band}, frame={t}: {actual} vs {expected}");
+        }
+    }
+
+    #[test]
+    fn rejects_out_of_range_crop_and_nonfinite_target() {
+        let mut spec = vec![0.0; SPEC_BINS * SEGMENT_FRAMES];
+        assert!(desktop_target_mel(&spec, SEGMENT_FRAMES, 1).is_err());
+        assert!(desktop_target_mel(&spec[..1], SEGMENT_FRAMES, 0).is_err());
+        spec[SEGMENT_FRAMES] = f32::NAN;
+        assert!(desktop_target_mel(&spec, SEGMENT_FRAMES, 0).is_err());
+    }
 }
