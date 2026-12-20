@@ -25,7 +25,7 @@
   },
   "bundle": {
     "android": {
-      "versionCode": 12009
+      "versionCode": 12016
     },
     "active": true,
     "targets": [],
