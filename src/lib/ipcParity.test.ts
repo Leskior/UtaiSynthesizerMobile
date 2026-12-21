@@ -14,7 +14,6 @@ import { describe, it, expect } from "vitest";
 
 // 前端 tsconfig 无 @types/node(include=src 全量过 tsc)。用「变量说明符的动态 import」拿
 // fs/path —— TS 对非字面量说明符不做模块解析(无 TS2307),运行时由 node 原生解析。
-// (同款写法见 src/lib/vocal/e1CrossDump.test.ts)
 type NodeFs = {
   readFileSync(p: string, enc: string): string;
   readdirSync(p: string, o: { withFileTypes: true }): { name: string; isDirectory(): boolean }[];

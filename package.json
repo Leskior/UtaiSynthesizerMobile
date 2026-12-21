@@ -16,7 +16,6 @@
     "@tauri-apps/plugin-dialog": "^2.2.0",
     "@tauri-apps/plugin-fs": "^2.2.0",
     "@tauri-apps/plugin-shell": "^2.2.0",
-    "@tauri-apps/plugin-window-state": "^2.2.0",
     "@xyflow/react": "^12.4.0",
     "i18next": "^24.2.0",
     "react": "^19.0.0",

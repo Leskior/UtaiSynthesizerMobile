@@ -70,9 +70,6 @@ export interface RvcOptions {
   /** Output resample rate; 0 = keep the model's sample rate. */
   resample_sr: number;
   seed: number;
-  /** Run the aux feature/f0 extractors (ContentVec + RMVPE) on the global GPU device instead
-   * of the S35 forced-CPU default. Faster, but costs VRAM. */
-  gpu_extract: boolean;
   /** ② 共振腔/formant — node-level SCALAR in semitones (post-decode formant_warp). 0 = no shift. */
   formant: number;
 }
@@ -120,8 +117,6 @@ export interface SovitsOptions {
   /** Automatic f0 prediction via the model's f0_decoder (`<stem>.f0.onnx`). Speech only —
    * singing will drift badly (original warning); f0_shift is largely neutralized. */
   auto_f0: boolean;
-  /** Same as RvcOptions.gpu_extract. */
-  gpu_extract: boolean;
   /** S40 vocoder resource: registry NAME of an installed NSF-HiFiGAN vocoder to use for
    * shallow diffusion + the enhancer; null = the built-in aux default. An unknown name is a
    * loud Rust error (never a silent fallback to the default). */
@@ -143,7 +138,6 @@ export const RVC_DEFAULTS: RvcOptions = {
   l2_normalize: false,
   resample_sr: 0,
   seed: 0,
-  gpu_extract: false,
   formant: 0,
 };
 
@@ -168,7 +162,6 @@ export const SOVITS_DEFAULTS: SovitsOptions = {
   nsf_enhance: false,
   enhancer_adaptive_key: 0,
   auto_f0: false,
-  gpu_extract: false,
   vocoder_name: null,
   formant: 0,
 };
@@ -188,7 +181,8 @@ export interface VoiceNodeParams extends Partial<RvcOptions & SovitsOptions> {
 /**
  * Build the wire `options` object: contract defaults overlaid with any contract keys the node
  * params carry. ONLY keys present in `defaults` are emitted — node-side extras (voiceName,
- * modelPath, ...) never leak into the options payload.
+ * modelPath, ...) never leak into the options payload. Imported desktop extraction preferences
+ * are ignored without rewriting the project.
  */
 export function buildVoiceOptions<T extends object>(
   defaults: T,

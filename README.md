@@ -1,6 +1,6 @@
 # UtaiSynthesizerMobile
 
-Development build **0.12.4.3** adds experimental on-device RVC training and an updated mobile Studio. See the [development log](docs/ANDROID_DEVLOG_0.12.4.3.md) and [0.12.4.3 release notes](docs/releases/v0.12.4.3.md).
+Development build **0.12.4.3** adds experimental on-device RVC training and an updated mobile Studio. See the [0.12.4.3 release notes](docs/releases/v0.12.4.3.md).
 
 [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [Android user guide](docs/user-guide.en.md) · [License](LICENSE)
 
@@ -33,14 +33,12 @@ See [GitHub Releases](https://github.com/Leskior/UtaiSynthesizerMobile/releases)
 - [Chinese project overview](README.zh-CN.md)
 - [Mobile layouts, screenshots and gestures](docs/ANDROID_MOBILE_UI.md)
 - [Android feature audit and limitations](docs/ANDROID_PORT_AUDIT.md)
-- [Current development handoff](docs/ANDROID_PORT_HANDOFF.md)
 - [Build scripts and prerequisites](scripts/android/README.md)
 - [Repository structure and local files](docs/REPOSITORY.md)
 - [Release signing and backup](docs/ANDROID_RELEASE.md)
 - [Startup update checks and GitHub routes](docs/ANDROID_UPDATES.md)
-- [Local v0.12.4.1 icon fix and verification](docs/ANDROID_ICON_AND_UPDATE_2026-11-03.md)
 
-Application startup, editing, native document selection and log ZIP export have been checked in Tencent MyApp's Android environment using ARM64 translation. Local 0.12.4.1 also passed a native ARM64 phone test: a 12-second RVC score took 24.00 seconds with cached model sessions; touch scrollbar dragging and WAV/log export worked. See the [phone measurements and limits](docs/ANDROID_PHONE_PERFORMANCE_2026-11-03.md). Long projects, other models and background/lock-screen behavior still require validation. The audit records which tests belong to earlier builds.
+Long projects, model compatibility, and background or lock-screen behavior vary by device. See [Android support and limitations](docs/ANDROID_PORT_AUDIT.md).
 
 ## Development
 
@@ -66,6 +64,3 @@ Debug and Release use different signing certificates. Export projects and necess
 ## License and upstream
 
 Licensed under **AGPL-3.0-only**. Upstream history and attribution are retained; see [LICENSE](LICENSE) and [third-party notices](NOTICE.md). Voice and auxiliary models have their own terms and are downloaded or imported separately. Android issues belong in [this repository](https://github.com/Leskior/UtaiSynthesizerMobile/issues).
-
-
-本轮触摸遗漏修复与验证范围见 [Android 触摸审计](docs/ANDROID_TOUCH_AUDIT_2026-11-03.md)。版本规则见 [更新说明](docs/ANDROID_UPDATES.md)。

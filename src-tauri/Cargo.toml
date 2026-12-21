@@ -14,19 +14,17 @@ license = "AGPL-3.0-only"
 
 [lib]
 name = "utai_lib"
-# Android loads the cdylib; the desktop executable links the Rust library.
-# No iOS target is maintained here, so avoid the unused multi-GB static archive.
+# Android loads the cdylib; keep the Rust library for host-side checks.
 crate-type = ["lib", "cdylib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico", "protocol-asset"] }
+tauri = { version = "2", features = ["image-png", "protocol-asset"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-shell = "2"
-tauri-plugin-window-state = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # [utai-android-saf] Android has no raw IPC body (tauri::ipc::InvokeBody is ALWAYS Json there, and the
@@ -34,7 +32,7 @@ serde_json = "1"
 # Tauri's own InvokeBody docs recommend ("consider passing raw bytes as a base64 String"). Desktop
 # keeps the zero-copy raw-body path and never touches this crate.
 base64 = "0.22"
-ort = { version = "2.0.0-rc.12", features = ["load-dynamic", "preload-dylibs"] }
+ort = { version = "2.0.0-rc.12", features = ["load-dynamic"] }
 ndarray = "0.16"
 ndarray-npy = "0.9"
 hound = "3.5"
@@ -74,25 +72,13 @@ utai-dsp = { path = "crates/utai-dsp" }
 # S59 Tempo Slider: offline time-stretch via vendored Signalsmith Stretch (MIT, FFI shim crate)
 utai-stretch = { path = "crates/utai-stretch" }
 
-# Windows-only: disable WebView2 browser-accelerator keys (Ctrl+F/P, F5/F7, zoom, reload…) natively — a
-# page-level keydown preventDefault can't stop them (they're handled by the WebView2 host above the DOM).
-# Versions pinned to what Tauri 2 already resolves (Cargo.lock) so the COM interface types match.
 [target.'cfg(windows)'.dependencies]
-webview2-com = "0.38"
-# Dxgi features (S68b): gpu.rs adapter enumeration (EnumAdapters1 = the ORT DML device_id
-# space) + QueryVideoMemoryInfo VRAM forensics. Win32_Foundation was already unified in
-# via webview2-com; declared explicitly because gpu.rs uses LUID/BOOL types directly.
+# Host verification of data-directory migration still uses the disk-space API.
 windows = { version = "0.61", features = [
     "Win32_Foundation",
-    "Win32_Graphics_Dxgi",
-    "Win32_Graphics_Dxgi_Common",
     # S68d: GetDiskFreeSpaceExW — disk-space preflight for GB-scale writes (runtime
     # packs / data-dir migration), so ENOSPC fails loud+early instead of mid-extract.
     "Win32_Storage_FileSystem",
-    # S68d fullportable: registry self-heal after a moved install (portable.rs).
-    # Win32_Security gates RegCreateKeyExW's SECURITY_ATTRIBUTES parameter.
-    "Win32_System_Registry",
-    "Win32_Security",
 ] }
 
 [features]

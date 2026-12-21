@@ -5,12 +5,15 @@ from unittest.mock import patch
 
 import numpy as np
 import torch
-from utai_train.rvc import train
+from utai_train.rvc.data_utils import TextAudioCollateMultiNSFsid, TextAudioLoaderMultiNSFsid
 from utai_train.rvc.infer_pack.attentions import MultiHeadAttention
+from utai_train.rvc.infer_pack.commons import slice_segments
 from utai_train.rvc.infer_pack.models import SynthesizerTrnMs768NSFsid
+from utai_train.rvc.losses import kl_loss
+from utai_train.rvc.mel_processing import mel_spectrogram_torch, spec_to_mel_torch
 
+from desktop_fixture import load_export_hparams, prepare_desktop_fixture
 from generator import RVCGenerator, RVCInference
-from desktop_fixture import prepare_desktop_fixture
 
 
 def split_relative_head_matmuls(model):
@@ -86,10 +89,10 @@ def main():
     torch.set_num_threads(4)
     work = Path(__file__).resolve().parent
     config = prepare_desktop_fixture(work, json.loads((work.parent / 'desktop-baseline/config.json').read_text()))
-    h = train.build_hps(config, config['run_dir'])
-    ds = train.TextAudioLoaderMultiNSFsid(h.data.training_files, h.data)
+    h = load_export_hparams(config)
+    ds = TextAudioLoaderMultiNSFsid(h.data.training_files, h.data)
     entry = next(i for i, row in enumerate(ds.audiopaths_and_text) if Path(row[0]).stem.startswith('0_'))
-    phone, lengths, pitch, pitchf, spec, spec_len, wave, _, speaker = train.TextAudioCollateMultiNSFsid()([ds[entry]])
+    phone, lengths, pitch, pitchf, spec, spec_len, wave, _, speaker = TextAudioCollateMultiNSFsid()([ds[entry]])
     assert torch.equal(lengths, spec_len)
     model = SynthesizerTrnMs768NSFsid(h.data.filter_length // 2 + 1,
         h.train.segment_size // h.data.hop_length, **h.model, is_half=False, sr=h.sample_rate)
@@ -110,13 +113,13 @@ def main():
     cfg = h.data
     frame_count = h.train.segment_size // cfg.hop_length
     indices = start[:, None] + torch.arange(frame_count)[None, :]
-    target = train.commons.slice_segments(train.spec_to_mel_torch(spec, cfg.filter_length,
+    target = slice_segments(spec_to_mel_torch(spec, cfg.filter_length,
         cfg.n_mel_channels, cfg.sampling_rate, cfg.mel_fmin, cfg.mel_fmax), start, frame_count)
-    real = train.commons.slice_segments(wave, start * cfg.hop_length, h.train.segment_size)
-    original_mel = train.mel_spectrogram_torch(original.squeeze(1), cfg.filter_length, cfg.n_mel_channels,
+    real = slice_segments(wave, start * cfg.hop_length, h.train.segment_size)
+    original_mel = mel_spectrogram_torch(original.squeeze(1), cfg.filter_length, cfg.n_mel_channels,
         cfg.sampling_rate, cfg.hop_length, cfg.win_length, cfg.mel_fmin, cfg.mel_fmax)
     mel = (target-original_mel).abs().mean()*h.train.c_mel
-    kl = train.kl_loss(z, posterior_log, prior_mean, prior_log, mask)*h.train.c_kl
+    kl = kl_loss(z, posterior_log, prior_mean, prior_log, mask)*h.train.c_kl
     vjp = torch.zeros_like(original)
     with torch.no_grad():
         vjp[0, 0, ::100] = 0.012

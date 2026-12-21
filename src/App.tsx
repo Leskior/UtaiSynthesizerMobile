@@ -36,6 +36,7 @@ export function App() {
   const menu = useProjectMenu();
   const view = useWorkspaceStore(s => s.view);
   const { modelManagerOpen, toggleModelManager, logViewerOpen, toggleLogViewer, settingsOpen, toggleSettings } = useAppStore();
+  const page = modelManagerOpen ? "library" : settingsOpen || logViewerOpen ? "utility" : view;
 
   // Install the undo/redo auto-capture subscription (cleanup unsubscribes — HMR-safe).
   useEffect(() => installHistory(), []);
@@ -214,10 +215,10 @@ export function App() {
 
   return (
     <div className="app-shell" data-layout={layout.size} data-orientation={layout.portrait ? "portrait" : "landscape"} data-navigation={layout.navigation}
-      data-page={modelManagerOpen ? "library" : settingsOpen || logViewerOpen ? "utility" : view}>
+      data-page={page}>
       <Titlebar menu={menu} />
       <div className="app-content">
-        <DawWorkflowSplit />
+        <DawWorkflowSplit active={page === "arrange"} />
         <div className="lab-page" hidden={view !== "lab" || logViewerOpen || settingsOpen || modelManagerOpen}>
           <VoiceLab />
         </div>

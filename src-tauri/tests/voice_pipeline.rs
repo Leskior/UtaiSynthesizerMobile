@@ -5,15 +5,14 @@
 //! for the model facts, runs run_pipeline, and writes an f32 wav — so a Python reference
 //! (converter\verify\voice\e2e_{rvc,sovits}_ref.py) can SNR-compare the two.
 //!
-//! Run (bash), CPU EP for numerical purity — CUDA needs runtime\cuda on PATH:
+//! Run (bash) with a CPU ORT library (ORT_DYLIB_PATH):
 //!   UTAI_VOICE_KIND=rvc UTAI_VOICE_INPUT=<16k mono wav> \
 //!   UTAI_VOICE_MODEL=<...\lengv2.3.det.onnx> UTAI_VOICE_INDEX=<...\lengv2.3.npy> \
 //!   UTAI_VOICE_OPTS='{"noise_scale":0.0,"index_ratio":0.0,"protect":0.33,"rms_mix_rate":0.25}' \
 //!   UTAI_VOICE_OUT=<out.wav> \
 //!   cargo test --test voice_pipeline voice_env_wav -- --ignored --nocapture
 //!
-//! UTAI_VOICE_DEVICE=auto uses the GPU chain (default: CPU EP). Aux models (ContentVec
-//! variants, RMVPE, mel filters) resolve from data\models\aux — same layout as the app.
+//! Aux models (ContentVec variants, RMVPE and mel filters) use the app model layout.
 
 use std::path::PathBuf;
 
@@ -42,9 +41,7 @@ fn sovits_options_vocoder_name_serde_compat() {
     assert_eq!(forward.vocoder_name.as_deref(), Some("x"));
 }
 
-/// The app does this in run() before any ort use; without it, `cargo test` hangs forever
-/// at 0 CPU on the first session build (invisible modal DLL dialog + uninitialized
-/// load-dynamic ORT). Copied from separation_pipeline.rs.
+/// Initialize a host CPU ORT library (override with ORT_DYLIB_PATH).
 fn init_ort() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
@@ -52,12 +49,7 @@ fn init_ort() {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("utai_lib=info")),
         )
         .try_init();
-    utai_lib::suppress_windows_dll_error_dialogs();
-    // cudnn 9's shim resolves its sub-DLLs via PATH at graph-build time — the
-    // app sets this up in run(); a bare harness without it fails the first
-    // CUDA Conv with CUDNN_BACKEND_API_FAILED (looks like environment drift).
-    utai_lib::setup_cuda_dll_paths(&app_root());
-    utai_lib::init_ort_runtime(&app_root());
+    utai_lib::init_ort_runtime();
 }
 
 fn aux_dir() -> PathBuf {
@@ -119,11 +111,7 @@ fn write_f32_wav(path: &PathBuf, samples: &[f32], sample_rate: u32) {
 }
 
 fn set_device(engine: &OnnxEngine) {
-    // CPU EP for numerical parity (CUDA TF32 blurs the comparison); UTAI_VOICE_DEVICE=auto
-    // uses the GPU chain — mirrors UTAI_SEP_DEVICE in the separation harness.
-    if std::env::var("UTAI_VOICE_DEVICE").as_deref() != Ok("auto") {
-        engine.set_device(DeviceConfig::Cpu);
-    }
+    engine.set_device(DeviceConfig::Cpu);
 }
 
 #[test]
@@ -187,7 +175,7 @@ fn voice_env_wav() {
         dim,
         sample_rate,
         nch,
-        if std::env::var("UTAI_VOICE_DEVICE").as_deref() == Ok("auto") { "auto" } else { "cpu" }
+        "cpu"
     );
 
     let result = match kind.as_str() {

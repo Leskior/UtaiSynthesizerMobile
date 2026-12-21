@@ -19,6 +19,7 @@ import { startupComponentCheckEnabled, setStartupComponentCheckEnabled } from ".
 import { PanelResizeHandles } from "./PanelResizeHandles";
 import { AssetPackPanel } from "./AssetPackPanel";
 import { InferenceSettings } from "./InferenceSettings";
+import { SelectionTrack } from "./SelectionTrack";
 import "./Settings.css";
 import { runAppUpdateCheck, startupUpdateCheckEnabled, setStartupUpdateCheckEnabled } from "../../lib/appUpdate";
 
@@ -107,12 +108,12 @@ export function Settings({ onClose }: { onClose: () => void }) {
   return <aside className="settings-panel" style={style}>
     <div className="panel-header" onPointerDown={startDrag}><span className="panel-title">{t("menu.settings")}</span><button className="panel-close" aria-label={t("common.close")} onClick={onClose}>×</button></div>
     <PanelResizeHandles start={startResize} />
-    <div className="settings-categories" role="group" aria-label={t("menu.settings")}>
+    <SelectionTrack className="settings-categories" active={category} count={categories.length} label={t("menu.settings")}>
       {categories.map((title,index) => <button key={index} aria-pressed={category === index} onClick={e => {
         setCategory(index);
         e.currentTarget.closest('.settings-panel')?.querySelector('.settings-content')?.scrollTo(0,0);
-      }}>{title}</button>)}
-    </div>
+      }}><span>{title}</span></button>)}
+    </SelectionTrack>
     <div className="settings-content">
       <div hidden={category !== 0}>
       <section className="settings-section">

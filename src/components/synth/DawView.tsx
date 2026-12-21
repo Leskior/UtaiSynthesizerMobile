@@ -12,7 +12,7 @@ import { useWorkspaceLayout } from "../../lib/useWorkspaceLayout";
 import { usePointerDrag } from "../../lib/usePointerDrag";
 import { WorkspaceWelcome } from "./WorkspaceWelcome";
 
-export function DawView() {
+export function DawView({ active }: { active: boolean }) {
   const { trackWidth } = useWorkspaceLayout();
   // scrollX/scrollY are intentionally NOT subscribed here — horizontal/vertical scroll must not
   // re-render the whole DAW subtree. The canvases (Arrangement/TimelineRuler) self-subscribe and
@@ -35,16 +35,18 @@ export function DawView() {
   useEffect(() => {
     const el = canvasContainerRef.current;
     if (!el) return;
+    const measure = (width: number, height: number) => {
+      // A snapped editor hides the DAW; keep its last viewport until it's visible again.
+      if (width === 0) return;
+      setCanvasWidth(width);
+      setCanvasHeight(height);
+    };
     const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (entry) {
-        setCanvasWidth(entry.contentRect.width);
-        setCanvasHeight(entry.contentRect.height);
-      }
+      const rect = entries[0]?.contentRect;
+      if (rect) measure(rect.width, rect.height);
     });
     observer.observe(el);
-    setCanvasWidth(el.clientWidth);
-    setCanvasHeight(el.clientHeight);
+    measure(el.clientWidth, el.clientHeight);
     return () => observer.disconnect();
   }, [setCanvasWidth, setCanvasHeight]);
 
@@ -104,8 +106,14 @@ export function DawView() {
       className="daw-view"
       onPointerDownCapture={() => useAppStore.getState().setActivePane("timeline")}
     >
-      {tracks.length === 0 && <WorkspaceWelcome />}
+      {tracks.length === 0 && <WorkspaceWelcome active={active} />}
       <div className={`daw-grid${tracks.length === 0 ? " is-empty" : ""}`}>
+        <div className="daw-scrollbar-corner" />
+        <HScrollbar
+          totalWidth={totalWidth}
+          viewWidth={canvasWidth}
+          onChange={(x) => { const st = useAppStore.getState(); st.setScroll(x, st.scrollY); }}
+        />
         <div className="daw-corner" style={{ width: trackWidth }} />
         <TimelineRuler />
         <div className="daw-tracklist-wrap" onPointerDown={startTrackTouch} onWheel={handleTrackListWheel}>
@@ -114,12 +122,6 @@ export function DawView() {
         <div className="daw-canvas-container" ref={canvasContainerRef}>
           <Arrangement />
         </div>
-        <div className="daw-scrollbar-corner" style={{ width: trackWidth }} />
-        <HScrollbar
-          totalWidth={totalWidth}
-          viewWidth={canvasWidth}
-          onChange={(x) => { const st = useAppStore.getState(); st.setScroll(x, st.scrollY); }}
-        />
       </div>
     </div>
   );

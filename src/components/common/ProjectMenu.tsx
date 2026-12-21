@@ -10,6 +10,7 @@ import { importScoreFile } from "../../lib/vocal/import";
 import { scoreExportableTracks } from "../../lib/vocal/exportScore";
 import { copySelectedSegments, cutSelectedSegments, pasteWithFeedback, clipboardKind } from "../../lib/clipboard";
 import { Icon } from "./Icon";
+import { SelectionTrack } from "./SelectionTrack";
 import type { MenuItem } from "./ContextMenu";
 
 // Help/community URLs are handed to Android's default browser or associated app.
@@ -135,11 +136,11 @@ export function ProjectMenuContent({ menu, onAction }: { menu: ProjectMenu; onAc
       <strong>{name || t("untitled")}</strong>
       <small>{t("mobile.trackCount", { count: trackCount })} · {t(dirty ? "mobile.unsaved" : "mobile.studio")}</small>
     </div>
-    <div className="sheet-tabs">
-      {pages.map(entry => <button key={entry.id} className={page === entry.id ? "active" : ""}
-        aria-pressed={page === entry.id} onClick={() => setPage(entry.id)}>{entry.label}</button>)}
-    </div>
-    <div className="sheet-menu-items">
+    <SelectionTrack className="sheet-tabs" active={pages.findIndex(entry => entry.id === page)} count={pages.length}>
+      {pages.map(entry => <button key={entry.id}
+        aria-pressed={page === entry.id} onClick={() => setPage(entry.id)}><span>{entry.label}</span></button>)}
+    </SelectionTrack>
+    <div className="sheet-menu-items" key={page}>
       {items.map(item => <button key={item.label} disabled={item.disabled} onClick={() => { onAction?.(); item.onClick(); }}>
         <span>{item.label}</span><Icon name="chevron" size={16} />
       </button>)}

@@ -100,11 +100,6 @@ pub struct StorageReport {
     pub models_bytes: u64,
     pub msst_bytes: u64,
     pub runtimes_bytes: u64,
-    /// S74b: the CUDA inference runtime (~1.6 GB across `<app>/runtime/ort/cuda` + `<app>/runtime/
-    /// cuda`). It lives next to the PROGRAM, not under the data root, so every earlier version of
-    /// this report omitted the single biggest optional download in the app — the storage page
-    /// could not account for it and a user reclaiming space had no idea it existed.
-    pub cuda_runtime_bytes: u64,
     pub dictionaries_bytes: u64,
     pub logs_bytes: u64,
     /// Audition caches (workspace audition dirs + model-side audition wavs) — a subset of
@@ -171,11 +166,6 @@ fn model_audition_bytes(dir: &Path) -> u64 {
 #[tauri::command]
 pub async fn get_storage_report(state: State<'_, Arc<AppState>>) -> Result<StorageReport, String> {
     let root = data_root(&state);
-    // The CUDA runtime sits under the APP dir (program-adjacent), not the data root.
-    let cuda_dirs = [
-        state.app_dir.join("runtime").join("ort").join("cuda"),
-        state.app_dir.join("runtime").join("cuda"),
-    ];
     // Snapshot the registry names here: `cleanable_bytes` must answer「点这个按钮会释放多少」
     // with the SAME protection set the command itself will apply, and one of its rules is
     // "the stem is still an installed model" (a ledger row can be missing — S61: enumerate
@@ -287,7 +277,6 @@ pub async fn get_storage_report(state: State<'_, Arc<AppState>>) -> Result<Stora
             models_bytes: dir_size(&models_dir),
             msst_bytes: dir_size(&models_dir.join("msst")),
             runtimes_bytes: dir_size(&root.join("runtimes")),
-            cuda_runtime_bytes: cuda_dirs.iter().map(|d| dir_size(d)).sum(),
             dictionaries_bytes: dir_size(&root.join("dictionaries")),
             logs_bytes: dir_size(&crate::logging::get_log_dir()),
             audition_bytes: ws_audition + model_audition_bytes(&models_dir),
@@ -383,69 +372,6 @@ fn sweep_cache_tree(cache_dir: &Path, protected: &[String]) -> u64 {
         }
     }
     freed
-}
-
-// `delete_training_workspace` lived here until S76 batch 4. Batch 3b replaced it with
-// `training_delete_project` / `training_delete_slot`, which know about the project layout
-// (slot-granular, shared `dataset/`, GAN pairs kept together, structured report) and are
-// guarded a full tier harder: `ensure_idle_for_package_delete` enumerates every in-process
-// holder (convert included — this one missed it), plus the two cross-process cases a lock
-// cannot express (`other_instance_alive`, `RECLAIM_TOUCHING_TRAINING`). It survived batch 3
-// registered but with ZERO callers: a destructive command reachable by name over IPC and by
-// nothing else. Its one good idea — refuse a path-like id — is now `checked_project_id` in
-// `commands::training`, applied to every id-taking command instead of just this one.
-
-/// Delete all audition caches: every workspace's `audition/` dir + every model-side
-/// `<stem>.audition_spk*.wav`. Pure caches — re-auditioning regenerates them.
-#[tauri::command]
-pub async fn cleanup_audition_caches(state: State<'_, Arc<AppState>>) -> Result<u64, String> {
-    if state.training.is_active() {
-        return Err("TRAINING_ACTIVE".into());
-    }
-    let _audition_lock = crate::commands::audition::FlightGuard::acquire("CLEANUP_BUSY")?;
-    let root = data_root(&state);
-    // Candidate onnx under <ws>/audition may be loaded as ORT sessions — unload before deleting.
-    state
-        .inference
-        .engine
-        .unload_paths_with_prefix(&root.join("training"));
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut freed = 0u64;
-        if let Ok(rd) = std::fs::read_dir(root.join("training")) {
-            for entry in rd.flatten() {
-                // Where the caches are is decided ONCE, in `audition_dirs_of_project` — the
-                // storage total above and this button must empty the same set, and S76 already
-                // paid for them knowing it separately.
-                for rel in audition_dirs_of_project(&entry.path()) {
-                    if rel.is_dir() {
-                        let len = dir_size(&rel);
-                        if crate::util::remove_dir_all_robust(&rel).is_ok() {
-                            freed += len;
-                        }
-                    }
-                }
-            }
-        }
-        fn sweep_wavs(dir: &Path, freed: &mut u64) {
-            let Ok(rd) = std::fs::read_dir(dir) else { return };
-            for entry in rd.flatten() {
-                let p = entry.path();
-                let Ok(md) = entry.metadata() else { continue };
-                if md.is_dir() {
-                    sweep_wavs(&p, freed);
-                } else if is_audition_wav(&entry.file_name().to_string_lossy()) {
-                    let len = md.len();
-                    if std::fs::remove_file(&p).is_ok() {
-                        *freed += len;
-                    }
-                }
-            }
-        }
-        sweep_wavs(&root.join("models"), &mut freed);
-        Ok(freed)
-    })
-    .await
-    .map_err(|e| format!("STORAGE_JOIN: {e}"))?
 }
 
 #[cfg(test)]

@@ -276,31 +276,6 @@ pub fn free_bytes_at(_p: &Path) -> Option<u64> {
     None
 }
 
-/// Extract every `.dll` entry whose archive path satisfies `matches` from `zip_path` into `dest_dir`
-/// (flattened to its basename). Single source for the CUDA-runtime downloader's nupkg + wheel DLL
-/// extraction — previously `extract_nupkg_dlls` / `extract_wheel_dlls`, byte-identical except for
-/// `starts_with` vs `contains`, now expressed by the caller's `matches` closure.
-pub fn extract_zip_dlls(zip_path: &Path, dest_dir: &Path, matches: impl Fn(&str) -> bool) -> crate::Result<()> {
-    let file = std::fs::File::open(zip_path)?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| crate::UtaiError::Audio(format!("Zip open: {}", e)))?;
-
-    for i in 0..archive.len() {
-        let mut entry = archive
-            .by_index(i)
-            .map_err(|e| crate::UtaiError::Audio(format!("Zip entry: {}", e)))?;
-        let name = entry.name().to_string();
-        if name.ends_with(".dll") && matches(&name) {
-            let filename = name.rsplit('/').next().unwrap_or(&name);
-            let dest = dest_dir.join(filename);
-            let mut out = std::fs::File::create(&dest)?;
-            std::io::copy(&mut entry, &mut out)?;
-            tracing::info!("Extracted: {}", dest.display());
-        }
-    }
-    Ok(())
-}
-
 /// Rename with exponential-backoff retry on ACCESS_DENIED(5) / SHARING_VIOLATION(32).
 ///
 /// Returns the failure as a `CODE: detail` string so each domain can wrap it in its own
@@ -582,43 +557,6 @@ pub fn materialize_for_read<R: tauri::Runtime>(
 
 #[cfg(test)]
 mod s172_tests {
-    /// The shipped payload must clear its own floors, counted the way the shipped code counts.
-    ///
-    /// This is the test that would have caught the non-recursive counter before it reached a
-    /// user's log: against the real tree it returns 15 for `v1`, and 15 < 189 is a red test
-    /// instead of a red line in every customer's log file.
-    #[test]
-    fn s172_shipped_cxx_header_payload_clears_its_floors() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("training")
-            .join(super::ROCM_CXX_HEADER_DIR);
-        let v1 = super::count_files_recursive(&root.join("v1")).expect("v1 unreadable");
-        let cr = super::count_files_recursive(&root.join("clangres")).expect("clangres unreadable");
-        assert!(
-            v1 >= super::ROCM_CXX_MIN_V1,
-            "v1 has {v1} files, floor is {}",
-            super::ROCM_CXX_MIN_V1
-        );
-        assert!(
-            cr >= super::ROCM_CXX_MIN_CLANGRES,
-            "clangres has {cr} files, floor is {}",
-            super::ROCM_CXX_MIN_CLANGRES
-        );
-        // The anti-vacuity half: `v1` must actually be NESTED, or a future non-recursive
-        // counter would pass this test by accident and fail in the field exactly as before.
-        let flat = std::fs::read_dir(root.join("v1"))
-            .expect("v1 unreadable")
-            .flatten()
-            .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
-            .count();
-        assert!(
-            flat < super::ROCM_CXX_MIN_V1,
-            "v1 is flat ({flat} files at the top level) — this test no longer proves the counter \
-             recurses; check why the payload layout changed"
-        );
-    }
-
     /// A directory that is not there reads as `None`, never as `Some(0)` — the log line's two
     /// branches depend on telling "could not look" apart from "looked and it was empty".
     #[test]

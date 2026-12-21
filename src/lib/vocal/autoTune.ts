@@ -1,8 +1,8 @@
 // ② 自动音高调教(旋钮线 Phase A 立室,S73)— θ 获取 / 调教所有权判定 / 应用。
 //
 // 模型链:notes(tick→ms)→ Rust run_autotune(aux autotune_a1.onnx,乐句切分在 Rust)→
-// per-note θ(绝对 ms/cents,SynthV 约定)→ 写 Note.transition/vibrato(全 6 字段覆盖,
-// e1KarmDump K 臂耳测同款路径)→ 现有 evalF0Cents/overlay/渲染链零改动直接生效。
+// per-note θ(绝对 ms/cents,SynthV 约定)→ 写 Note.transition/vibrato(全 6 字段覆盖)
+// → 现有 evalF0Cents/overlay/渲染链零改动直接生效。
 //
 // 调教所有权(用户 S73 拍板;SynthV SV1 同构——「用户设过值的属性,自动过程跳过」):
 //   - 用户调教 = 手设 vibrato/transition(无 autoTuned 标记,含 ustx 导入的显式覆盖)

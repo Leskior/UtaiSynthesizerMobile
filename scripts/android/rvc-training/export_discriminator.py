@@ -6,12 +6,14 @@ from pathlib import Path
 import numpy as np
 import onnxruntime as ort
 import torch
-from utai_train.rvc import train
+from utai_train.rvc.data_utils import TextAudioCollateMultiNSFsid, TextAudioLoaderMultiNSFsid
+from utai_train.rvc.infer_pack.commons import slice_segments
 from utai_train.rvc.infer_pack.models import MultiPeriodDiscriminatorV2, SynthesizerTrnMs768NSFsid
+from utai_train.rvc.losses import discriminator_loss, generator_loss
 
+from desktop_fixture import load_export_hparams, prepare_desktop_fixture
 from discriminator import (RVCDiscriminator, ScaleLayerProbe, ScaleLossProbe,
                            ScaleFeaturePairProbe, stable_l1_mean)
-from desktop_fixture import prepare_desktop_fixture
 
 
 def main():
@@ -19,11 +21,11 @@ def main():
     torch.manual_seed(1234)
     work = Path(__file__).resolve().parent
     config = prepare_desktop_fixture(work, json.loads((work.parent / 'desktop-baseline/config.json').read_text()))
-    h = train.build_hps(config, config['run_dir'])
+    h = load_export_hparams(config)
     samples = h.train.segment_size
-    dataset = train.TextAudioLoaderMultiNSFsid(h.data.training_files, h.data)
+    dataset = TextAudioLoaderMultiNSFsid(h.data.training_files, h.data)
     entry = next(i for i, row in enumerate(dataset.audiopaths_and_text) if Path(row[0]).stem.startswith('0_'))
-    phone, phone_len, pitch, pitchf, spec, spec_len, wave, _, speaker = train.TextAudioCollateMultiNSFsid()([dataset[entry]])
+    phone, phone_len, pitch, pitchf, spec, spec_len, wave, _, speaker = TextAudioCollateMultiNSFsid()([dataset[entry]])
     assert (pitchf > 0).any().item()
     generator = SynthesizerTrnMs768NSFsid(h.data.filter_length // 2 + 1,
         samples // h.data.hop_length, **h.model, is_half=False, sr=h.sample_rate)
@@ -31,7 +33,7 @@ def main():
     with torch.no_grad():
         fake, ids, *_ = generator(phone, phone_len, pitch, pitchf, spec, spec_len, speaker)
     fake = fake.requires_grad_()
-    real = train.commons.slice_segments(wave, ids.cpu() * h.data.hop_length, samples)
+    real = slice_segments(wave, ids.cpu() * h.data.hop_length, samples)
     original = MultiPeriodDiscriminatorV2(h.model.use_spectral_norm)
     original.load_state_dict(torch.load(config['pretrain_d'], map_location='cpu', weights_only=True)['model'])
     portable = RVCDiscriminator(original, samples)
@@ -122,8 +124,8 @@ def main():
     component = os.environ.get('UTAI_DISC_INDEX')
     if component is None:
         real_out, fake_out, real_features, fake_features = reference(real, fake)
-        expected_d = train.discriminator_loss(real_out, fake_out)[0]
-        expected_g = train.generator_loss(fake_out)[0] + 2 * sum(
+        expected_d = discriminator_loss(real_out, fake_out)[0]
+        expected_g = generator_loss(fake_out)[0] + 2 * sum(
             stable_l1_mean(ref, gen) for disc_real, disc_fake in zip(real_features, fake_features)
             for ref, gen in zip(disc_real, disc_fake))
         suffix = ''

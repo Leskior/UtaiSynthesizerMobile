@@ -1,6 +1,6 @@
 # Third-Party Notices / 第三方声明
 
-UtaiSynthesizer is licensed under the GNU Affero General Public License v3.0 (see `LICENSE`).
+UtaiSynthesizerMobile is licensed under the GNU Affero General Public License v3.0 (see `LICENSE`).
 It contains code ported from, or written with reference to, the following projects.
 (完整致谢与详细清单将随正式文档完善;本文件为分发所需的许可声明。)
 
@@ -8,19 +8,14 @@ It contains code ported from, or written with reference to, the following projec
 
 - **so-vits-svc** (svc-develop-team) — AGPL-3.0
   https://github.com/svc-develop-team/so-vits-svc
-  Vendored training port (`training/utai_train/sovits/`), diffusion training, converter export
-  architectures (`converter/architectures/sovits_*.py`, `nsf_hifigan_gen.py`), and the reference
+  Converter export architectures (`converter/architectures/sovits_*.py`, `nsf_hifigan_gen.py`)
+  and the reference
   for the Rust inference reimplementation. (This dependency is why the whole repository is AGPL-3.0.)
 
 - **Retrieval-based-Voice-Conversion-WebUI** (RVC-Project) — MIT
   https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI
-  Vendored training port (`training/utai_train/rvc/`) and converter export architecture
+  Vendored Android training-graph export helpers (`training/utai_train/rvc/`) and converter export architecture
   (`converter/architectures/rvc_v2.py`); reference for the Rust RVC inference.
-
-- **SingingVocoders** (openvpi) — MIT
-  https://github.com/openvpi/SingingVocoders
-  Vendored vocoder fine-tuning port (`training/utai_train/vocoder/`), including
-  `modules/loss/stft_loss.py` (Copyright 2019 Tomoki Hayashi, MIT).
 
 - **Signalsmith Stretch** (v1.3.2) and **signalsmith-linear** (0.3.1) (Signalsmith Audio) — MIT
   vendored at `src-tauri/crates/utai-stretch/vendor/signalsmith-stretch/` (LICENSE.txt files and
@@ -28,6 +23,8 @@ It contains code ported from, or written with reference to, the following projec
 
 ## Implementation references (no code vendored)
 
+- **SingingVocoders** (openvpi) — MIT — https://github.com/openvpi/SingingVocoders —
+  vocoder fine-tuning reference for the upstream desktop port; the port is not part of this source tree.
 - **OpenUTAU** — MIT — https://github.com/stakira/OpenUtau — ustx/ust score format reference.
 - **Music-Source-Separation-Training** (ZFTurbo) and **Ultimate Vocal Remover** — separation
   model architectures reimplemented natively in Rust; model weights are downloaded by the user
@@ -103,24 +100,18 @@ permit — attribution preserved, same terms, non-commercial — and the mirrori
 additional rights. The app's own source license (see LICENSE) covers the application code only,
 never the third-party weights it fetches.
 
-## Bundled runtime redistributables
+## Android runtime redistributables
 
-- **ONNX Runtime** (Microsoft, MIT) — `runtime/ort/onnxruntime*.dll`.
-- **DirectML** (Microsoft) — `runtime/ort/DirectML.dll`, redistributed under the Microsoft
-  DirectML redistributable license (shipped because the Windows inbox copy is older than what
-  ONNX Runtime requires).
-- **FFmpeg** — `ffmpeg.exe`, invoked as a separate process for audio decode/encode. The shipped
-  binary is a **BtbN** win64 GPL build (currently `n8.1.2-34-g9b6c8969e0-20260801`, configured with
-  `--enable-gpl --enable-version3` ⇒ **GPL-3.0**). Source: https://ffmpeg.org / builds:
-  https://github.com/BtbN/FFmpeg-Builds.
-- **LLVM libc++ headers + clang builtin headers** (LLVM Project, **Apache-2.0 WITH
-  LLVM-exception**) — `training/rocm_cxx_headers/{v1,clangres}`, 200 header files, headers only
-  (no library code, nothing linked). Taken from the ROCm fork of llvm-project at the same commit
-  our AMD runtime pack pins, and reduced to the minimal set the compiler actually asks for (resolved empirically: compile, copy the header it names, repeat), cross-checked against upstream's own
-  `amd/comgr/cmake/trace_headers.py`. The Apache-2.0 WITH LLVM-exception licence text ships beside them as `training/rocm_cxx_headers/LICENSE.TXT`.
-  They exist because AMD's `comgr` is supposed to embed these headers for its run-time kernel
-  compiler and our pinned nightly ships the payload empty (upstream fix: ROCm/llvm-project#4241),
-  which makes every MIOpen kernel build fail on a machine without Microsoft's MSVC headers.
+- **ONNX Runtime** (Microsoft, MIT) — Android ARM64 JNI runtime and training API.
+  Source: https://github.com/microsoft/onnxruntime. See `scripts/android/README.md` for the
+  runtime files used to build the APK.
+- **FFmpeg** — Android ARM64 `libffmpeg.so` (CLI executable), invoked as a separate process
+  for audio decode/encode. Source: https://ffmpeg.org (7.1.1); build flags and audio encoder
+  dependencies are recorded in `scripts/android/build-ffmpeg-arm64.sh`.
+
+DirectML, the desktop FFmpeg build, and the ROCm libc++/clang headers are not part of the
+Android distribution. The original notices and the Apache-2.0 with LLVM-exception license
+for the archived headers are retained with the desktop reference files and in Git history.
 
 ## Bundled dictionary data (`data/dictionaries/`)
 

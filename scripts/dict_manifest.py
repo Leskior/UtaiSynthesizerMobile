@@ -5,18 +5,18 @@ WHY IT EXISTS (queue §H7, first baseline). Until now NOTHING in this repo pinne
 `data/dictionaries/*.tsv`:
 
   * they are gitignored generated assets, so git does not carry them;
-  * `release.ps1` checked only `Test-Path` — a stale or swapped TSV shipped silently;
+  * a file-existence check alone would accept a stale or swapped TSV;
   * the ~15 dictionary gates in `g2p.rs` pin PROPERTIES (a knife survived, a cluster count), not
     identity, and each of them SKIPS silently when the file is absent.
 
-So the release path could produce an installer carrying a dictionary generation nobody chose, with
+Without the manifest a release could carry a dictionary generation nobody chose, with
 every gate green. That is the S98 shape exactly: same line count, same word set, same file size,
 3051 German pronunciations different.
 
 WHAT IT IS NOT. This does not replace `verify_dictionaries.py` (Much-Better-S2H `_onnx_derisk/`),
 which regenerates from the upstream sources and compares byte-for-byte — that proves the files are
 what the generator produces. This manifest proves the files are what we DECIDED to ship, from inside
-`cargo test`, which is a hard gate in `release.ps1` §5 before the build.
+`cargo test`.
 
 FAIL-CLOSED ON PURPOSE. Regenerating a dictionary makes the Rust gate go red. That is the same rule
 S105 chose for the onset tables: a dictionary change is a decision someone has to announce, not a
@@ -24,9 +24,7 @@ thing that slips through. The fix is one command — rerun `verify_dictionaries.
 `py -3.10 scripts/dict_manifest.py --write`, and say so in the commit.
 
 THE FILE LIST IS DERIVED, NEVER TYPED. It comes from `src-tauri/tauri.conf.json` `bundle.resources`
-— the same single authority `bundled_dictionary_targets()` (Rust) reads. The list already exists in
-four hand-kept copies elsewhere (release.ps1, verify-install.ps1, a settings.rs test, the
-distribution test); this is deliberately not a fifth.
+— the same single authority `bundled_dictionary_targets()` (Rust) reads.
 
 Run:
   py -3.10 scripts/dict_manifest.py            # check (exit 1 on any mismatch/absence)

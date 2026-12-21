@@ -14,6 +14,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { VolumeFader } from "../common/VolumeFader";
+import { SelectionTrack } from "../common/SelectionTrack";
 import { useProjectStore } from "../../store/project";
 import { useHistoryStore } from "../../store/history";
 import { useAppStore } from "../../store/app";
@@ -200,10 +201,10 @@ export function VocalSidebar({ trackId, segmentId, notes, selectedIds, trackTran
     <div className="vocal-sidebar">
       {/* Two tabs (SynthV-style): 歌手 = singer + tone/quality; 调教 = pitch tuning. The Render action is a
           pinned footer, visible on both tabs. */}
-      <div className="vsb-tabs">
-        <button className={tab === "singer" ? "active" : ""} onClick={() => setTab("singer")}>{t("vocalEditor.sidebar.tabSinger")}</button>
-        <button className={tab === "pitch" ? "active" : ""} onClick={() => setTab("pitch")}>{t("vocalEditor.sidebar.tabPitch")}</button>
-      </div>
+      <SelectionTrack className="vsb-tabs" count={2} active={tab === "singer" ? 0 : 1}>
+        <button aria-pressed={tab === "singer"} onClick={() => setTab("singer")}><span>{t("vocalEditor.sidebar.tabSinger")}</span></button>
+        <button aria-pressed={tab === "pitch"} onClick={() => setTab("pitch")}><span>{t("vocalEditor.sidebar.tabPitch")}</span></button>
+      </SelectionTrack>
       <div className="vsb-body">
       {tab === "singer" ? (
       <>

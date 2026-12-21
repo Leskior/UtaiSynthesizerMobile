@@ -1,5 +1,6 @@
 import { useRef, useEffect, useCallback, useState } from "react";
 import { useTouchCanvas, canvasMouse } from "../../lib/useTouchCanvas";
+import { openSegmentEditor } from "../../lib/workspaceActions";
 import { useWorkspaceStore } from "../../store/workspace";
 import { useProjectStore, useTimeAxis, sliceParamCurves, mapCurveBag } from "../../store/project";
 import { normalizeCurve } from "../../lib/vocalNotes";
@@ -170,8 +171,6 @@ export function Arrangement() {
   const createVocalPart = useProjectStore((s) => s.createVocalPart);
   const deleteSegment = useProjectStore((s) => s.deleteSegment);
   const updateSegmentLaneOps = useProjectStore((s) => s.updateSegmentLaneOps);
-  const openWorkflow = useAppStore((s) => s.openWorkflow);
-  const openVocalEditor = useAppStore((s) => s.openVocalEditor);
   // ② S58 OOV verdicts — a draw dep (in the useCallback dep list + the staticKey) so the async verdict
   // arriving AFTER the notes edit still re-bakes the static layer with the segment badge.
   const vocalOov = useAppStore((s) => s.vocalOov);
@@ -1103,23 +1102,21 @@ export function Arrangement() {
             (s) => s.content.type === "notes" && s.startTick < startTick + barLen && startTick < s.startTick + s.durationTicks,
           );
           if (overlapped) {
-            openVocalEditor(overlapped.id);
+            openSegmentEditor(tr.id, overlapped.id);
             return;
           }
           const segId = createVocalPart(tr.id, startTick, barLen);
-          openVocalEditor(segId);
+          openSegmentEditor(tr.id, segId);
         }
         return;
       }
       // ② Route by content type — a NOTES part opens the vocal (piano-roll) editor, an audioClip opens the
       // node workflow editor (§9.6). Classify from the LIVE store by the stable segId (never a stale
       // closure / trackIdx that a concurrent split/delete could have shifted).
-      let openId = hit.segId;
-      let isNotes = false;
       for (const tr of useProjectStore.getState().tracks) {
         const sg = tr.segments.find((s) => s.id === hit.segId);
         if (!sg) continue;
-        isNotes = sg.content.type === "notes";
+        let openId = sg.id;
         // S68c: projects saved before the overlap guard may carry a doppelgänger — an EMPTY notes
         // part the old bar-floored double-click created on top of a real part. It wins the
         // newest-first hit test forever, opening a piano roll with zero notes while the real part
@@ -1137,12 +1134,11 @@ export function Arrangement() {
           );
           if (better) openId = better.id;
         }
-        break;
+        openSegmentEditor(tr.id, openId);
+        return;
       }
-      if (isNotes) openVocalEditor(openId);
-      else openWorkflow(hit.segId);
     },
-    [hitTest, hitTrackIdx, canvasToTick, timeAxis, createVocalPart, openWorkflow, openVocalEditor],
+    [hitTest, hitTrackIdx, canvasToTick, timeAxis, createVocalPart],
   );
 
   // Wheel: scroll = horizontal, shift = vertical, ctrl = zoom.
@@ -1905,6 +1901,7 @@ export function Arrangement() {
     },
     tap: (x, y) => { canvasMouse(canvasRef.current, "mousedown", x, y); document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX: x, clientY: y })); },
     doubleTap: (x, y) => canvasMouse(canvasRef.current, "dblclick", x, y),
+    doubleTapInMouseMode: true,
     hold: (x, y) => canvasMouse(canvasRef.current, "contextmenu", x, y),
   });
 

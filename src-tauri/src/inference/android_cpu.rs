@@ -65,9 +65,14 @@ pub(crate) fn training_performance() -> TrainingPerformance {
             .ok().and_then(|s| s.trim().parse().ok());
         CoreClock { id, current_khz: read("scaling_cur_freq"), max_khz: read("cpuinfo_max_freq") }
     }).collect();
-    let hz = clock_ticks_per_second();
-    let process_cpu_ms = std::fs::read_to_string("/proc/self/stat").ok()
-        .and_then(|s| task_stat(&s)).filter(|_| hz > 0.0).map(|(ticks, _)| ticks as f64 * 1000.0 / hz);
+    #[cfg(target_os = "android")]
+    let process_cpu_ms = {
+        let hz = clock_ticks_per_second();
+        std::fs::read_to_string("/proc/self/stat").ok()
+            .and_then(|s| task_stat(&s)).filter(|_| hz > 0.0).map(|(ticks, _)| ticks as f64 * 1000.0 / hz)
+    };
+    #[cfg(not(target_os = "android"))]
+    let process_cpu_ms = None;
     TrainingPerformance {
         sampled_at_ms, process_cpu_ms, memory_total_kib,
         memory_used_kib: memory_total_kib.zip(mem("MemAvailable:")).map(|(total, available)| total.saturating_sub(available)),

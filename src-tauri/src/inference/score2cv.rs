@@ -5072,7 +5072,7 @@ mod tests {
     }
 
     // ── Phase 1d GATE: end-to-end Rust → ORT → cv, matched ≤1e-3 to Python-ORT (score2cv_cv_ref.rs).
-    // Needs the 181MB models (data/models/aux) + the dev ORT dll (runtime/ort) — hence #[ignore]; run:
+    // Needs the 181MB models (data/models/aux) + a host CPU ORT library (ORT_DYLIB_PATH) — hence #[ignore]; run:
     //   cargo test --lib inference::score2cv::tests::onnx_cv_parity_cpu -- --ignored --nocapture
     // Forces the CPU EP so numerics equal the Python CPUExecutionProvider reference exactly. ──
     #[test]
@@ -5083,14 +5083,7 @@ mod tests {
         use std::path::{Path, PathBuf};
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let dll = root.join("../runtime/ort/onnxruntime.dll");
-        assert!(dll.exists(), "ORT dll missing at {} (dev runtime required)", dll.display());
-        match ort::init_from(&dll) {
-            Ok(b) => {
-                let _ = b.commit();
-            }
-            Err(e) => panic!("ort init_from failed: {e}"),
-        }
+        crate::init_ort_runtime();
 
         let engine = OnnxEngine::new();
         engine.set_device(DeviceConfig::Cpu); // deterministic; matches the Python CPU reference

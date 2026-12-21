@@ -106,8 +106,7 @@ fn theta_parity_onnx() {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("utai_lib=warn")),
         )
         .try_init();
-    utai_lib::suppress_windows_dll_error_dialogs();
-    utai_lib::init_ort_runtime(&app_root());
+    utai_lib::init_ort_runtime();
 
     let fx = load_fixture();
     let model_path = app_root().join("data").join("models").join("auxiliary").join(&fx.model);

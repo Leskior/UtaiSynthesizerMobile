@@ -30,7 +30,7 @@ export function Titlebar({ menu }: { menu: ProjectMenu }) {
   const [fileMenu, setFileMenu] = useState<{ x: number; y: number } | null>(null);
   const [helpMenu, setHelpMenu] = useState<{ x: number; y: number } | null>(null);
 
-  const inProject = (view === "arrange" || view === "editor") && !modelManagerOpen && !settingsOpen && !logViewerOpen;
+  const inProject = view === "arrange" && !modelManagerOpen && !settingsOpen && !logViewerOpen;
   const scoped = useAppStore(s => s.activePane === "workflow");
   return (
     <header className="titlebar">

@@ -172,20 +172,8 @@ impl SeparationManager {
             }
         }
 
-        // The CPU execution provider has no fp16 kernels. The repo already depends on that from
-        // the other side — the fp16 gate rule on MSST_FP16_ARCHS in src/lib/models/msst-catalog.ts
-        // says fp16 verification MUST run on the CUDA EP because "the CPU EP emulates fp16 in
-        // fp32 and false-passes". ⚠ That quoted sentence is the whole of what we have measured:
-        // the exact emulation shape, and what it costs in time or memory, is NOT measured here and
-        // must not be asserted. What follows from it alone is enough: an fp16 graph on CPU buys
-        // nothing the fp32 graph does not already give — and until S170
-        // this whole function had no device test at all: on 2026-09-09 a user whose DirectML run
-        // had died with DXGI_ERROR_DEVICE_HUNG switched Settings to CPU, the fp16 model was picked
-        // anyway, the run entered its inference loop and the process died without another log line.
-        //
-        // This keys on the EXPLICIT Cpu preference only. Auto can also RESOLVE to CPU (no usable
-        // GPU), but that verdict exists only inside build_session_auto; start_native logs the
-        // resolved backend once the session is built, which is where that case surfaces today.
+        // Keep the existing explicit CPU guard. In Auto we still try the installed
+        // graph with the Android provider chain; provider assignment happens at ORT load.
         if using_fp16 && matches!(engine.device(), crate::inference::engine::DeviceConfig::Cpu) {
             if fp32_path.exists() {
                 tracing::warn!(
@@ -661,20 +649,20 @@ mod tests {
     }
 
     #[test]
-    fn a_gpu_preference_still_takes_the_fp16_only_model() {
+    fn auto_preference_still_selects_the_fp16_only_model() {
         // Aetiology control: proves the refusal above keys on the DEVICE, not on the missing .json.
-        let dir = scratch_dir("gpu_fp16_only");
+        let dir = scratch_dir("auto_fp16_only");
         let fp32 = dir.join("base.onnx");
         std::fs::write(fp16_sibling(&fp32), b"stub").expect("write the fp16 stub");
         let mgr = SeparationManager::new(dir.clone());
         let engine = OnnxEngine::new();
-        engine.set_device(DeviceConfig::DirectMl { device_id: 0 });
+        engine.set_device(DeviceConfig::Auto);
 
         let err = mgr
             .start(config_for(&dir, &fp32, Some("fp16")), &engine)
             .expect_err("there is no .json next to the stub")
             .to_string();
-        assert!(!err.contains("MSST_FP16_ON_CPU"), "a GPU run must not be refused: {}", err);
+        assert!(!err.contains("MSST_FP16_ON_CPU"), "Auto must not be refused at the CPU guard: {}", err);
         assert!(
             err.contains("base.fp16.onnx"),
             "and it must really have picked the fp16 file: {}",

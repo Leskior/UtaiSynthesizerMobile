@@ -11,7 +11,7 @@
 //! chain (dictionaries, G2P, ScoreToCV, decoder) actually works on this host.
 //!
 //! Run:
-//!   UTAI_SR_MODELS=<models dir> UTAI_SR_DICTS=<dicts dir> \
+//!   ORT_DYLIB_PATH=<host ORT library> UTAI_SR_MODELS=<models dir> UTAI_SR_DICTS=<dicts dir> \
 //!   cargo test --test score_render_e2e -- --ignored --nocapture
 //!
 //! Defaults point at the provisioned install (D:\UtaiSynthesizer).
@@ -22,14 +22,6 @@ use utai_lib::inference::engine::DeviceConfig;
 use utai_lib::inference::g2p;
 use utai_lib::inference::g2p_alias::PhonemeSet;
 use utai_lib::inference::{InferenceManager, SovitsOptions, VoiceBackendType};
-
-/// Root that holds `runtime/ort/onnxruntime.dll`. Override with `UTAI_SR_APP_ROOT` to point
-/// at a provisioned install (the dev checkout ships no Windows ORT DLL).
-fn app_root() -> PathBuf {
-    std::env::var("UTAI_SR_APP_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf())
-}
 
 fn models_dir() -> PathBuf {
     std::env::var("UTAI_SR_MODELS")
@@ -50,9 +42,7 @@ fn init_ort() {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("utai_lib=info")),
         )
         .try_init();
-    utai_lib::suppress_windows_dll_error_dialogs();
-    utai_lib::setup_cuda_dll_paths(&app_root());
-    utai_lib::init_ort_runtime(&app_root());
+    utai_lib::init_ort_runtime();
 }
 
 fn write_f32_wav(path: &PathBuf, samples: &[f32], sample_rate: u32) {
@@ -121,13 +111,13 @@ fn score_to_audio_end_to_end() {
     eprintln!("[e2e] voice loaded, sr = {}", handle.sample_rate);
 
     let s2cv_sid = mgr
-        .ensure_aux_loaded_on(&aux.join("score2cv_768.onnx"), false)
+        .ensure_aux_loaded(&aux.join("score2cv_768.onnx"))
         .expect("load score2cv");
     let cv_sid = mgr
-        .ensure_aux_loaded_on(&aux.join("contentvec_768l12.onnx"), false)
+        .ensure_aux_loaded(&aux.join("contentvec_768l12.onnx"))
         .expect("load contentvec");
     let rmvpe_sid = mgr
-        .ensure_aux_loaded_on(&aux.join("rmvpe_e2e.onnx"), false)
+        .ensure_aux_loaded(&aux.join("rmvpe_e2e.onnx"))
         .expect("load rmvpe");
     let mel = mgr
         .load_npy(&aux.join("rmvpe_mel_filters.npy"))

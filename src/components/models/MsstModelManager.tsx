@@ -21,6 +21,7 @@ import {
 } from "../../lib/models/msst-catalog";
 import { useFloatingPanel } from "../../lib/useFloatingPanel";
 import { PanelResizeHandles } from "../common/PanelResizeHandles";
+import { SelectionTrack } from "../common/SelectionTrack";
 import { backendErrorMessage, isBusyError, isCancelError } from "../../lib/backendError";
 import { maybeShowErrorModal } from "../../lib/errorDisplay";
 import { logToBackend } from "../../lib/log";
@@ -102,17 +103,17 @@ export function MsstModelManager({ onClose }: { onClose: () => void }) {
 
       {error && <div className="msst-error" onClick={clearError}>{backendErrorMessage(error) ?? error}</div>}
 
-      <div className="rm-top-tabs">
-        <button className={topTab === "separation" ? "active" : ""} onClick={() => setTopTab("separation")}>
-          {lang === "zh" ? "音频分离" : lang === "ja" ? "音声分離" : "Separation"}
+      <SelectionTrack className="rm-top-tabs" count={3} active={topTab === "separation" ? 0 : topTab === "voice" ? 1 : 2}>
+        <button aria-pressed={topTab === "separation"} onClick={() => setTopTab("separation")}>
+          <span>{lang === "zh" ? "音频分离" : lang === "ja" ? "音声分離" : "Separation"}</span>
         </button>
-        <button className={topTab === "voice" ? "active" : ""} onClick={() => setTopTab("voice")}>
-          {lang === "zh" ? "声音模型" : lang === "ja" ? "ボイスモデル" : "Voice Models"}
+        <button aria-pressed={topTab === "voice"} onClick={() => setTopTab("voice")}>
+          <span>{lang === "zh" ? "声音模型" : lang === "ja" ? "ボイスモデル" : "Voice Models"}</span>
         </button>
-        <button className={topTab === "tools" ? "active" : ""} onClick={() => setTopTab("tools")}>
-          {lang === "zh" ? "工具模型" : lang === "ja" ? "ツールモデル" : "Tool Models"}
+        <button aria-pressed={topTab === "tools"} onClick={() => setTopTab("tools")}>
+          <span>{lang === "zh" ? "工具模型" : lang === "ja" ? "ツールモデル" : "Tool Models"}</span>
         </button>
-      </div>
+      </SelectionTrack>
 
       {topTab === "voice" && <VoiceModelsTab lang={lang} />}
 

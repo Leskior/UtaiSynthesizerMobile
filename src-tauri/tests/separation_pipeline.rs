@@ -7,8 +7,7 @@ fn app_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
 
-/// The app does this in run() before any ort use; without it, `cargo test` hangs forever at
-/// 0 CPU on the first session build (invisible modal DLL dialog + uninitialized load-dynamic ORT).
+/// Initialize a host CPU ORT library (override with ORT_DYLIB_PATH).
 fn init_ort() {
     // Tests have no tracing subscriber by default, so the [perf] probes in pipeline.rs are
     // invisible without this. RUST_LOG overrides; default surfaces utai_lib debug (= all probes).
@@ -18,12 +17,7 @@ fn init_ort() {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("utai_lib=debug")),
         )
         .try_init();
-    utai_lib::suppress_windows_dll_error_dialogs();
-    // cudnn 9's shim resolves its sub-DLLs via PATH at graph-build time — the
-    // app sets this up in run(); a bare harness without it fails the first
-    // CUDA Conv with CUDNN_BACKEND_API_FAILED (looks like environment drift).
-    utai_lib::setup_cuda_dll_paths(&app_root());
-    utai_lib::init_ort_runtime(&app_root());
+    utai_lib::init_ort_runtime();
 }
 
 fn bs_roformer_onnx_path() -> PathBuf {
@@ -151,11 +145,7 @@ fn separate_env_wav() {
 
     init_ort();
     let engine = OnnxEngine::new();
-    // CPU EP for numerical parity runs (CUDA TF32 would blur the comparison); set
-    // UTAI_SEP_DEVICE=auto to use the GPU chain instead.
-    if std::env::var("UTAI_SEP_DEVICE").as_deref() != Ok("auto") {
-        engine.set_device(DeviceConfig::Cpu);
-    }
+    engine.set_device(DeviceConfig::Cpu);
     let mut pipe = NativePipeline::new(&engine, &model_path).expect("Failed to create pipeline");
     // UTAI_SEP_OVERLAP overrides the model JSON's num_overlap (chunk-geometry experiments,
     // e.g. the S32 htdemucs ov4→ov2 gate) — same knob as the UI slider.

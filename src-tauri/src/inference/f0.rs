@@ -278,7 +278,7 @@ mod tests {
     // 100 s tone (vibrato + harmonics + deterministic noise — perfectly periodic tones are the
     // known pitch-tracker trap). Kept frames sit ≥ 2 s from every window edge, so the only
     // allowed divergence is the model's decayed edge context. Needs the real rmvpe_e2e.onnx
-    // (data\models\auxiliary) + the dev ORT dll — hence #[ignore]; run:
+    // (data/models/auxiliary) + a host CPU ORT library (ORT_DYLIB_PATH) — hence #[ignore]; run:
     //   cargo test --lib inference::f0::tests::rmvpe_chunked_matches_whole -- --ignored --nocapture
     #[test]
     #[ignore]
@@ -286,13 +286,8 @@ mod tests {
         use super::super::engine::{DeviceConfig, OnnxEngine};
         use std::path::Path;
 
-        crate::suppress_windows_dll_error_dialogs();
+        crate::init_ort_runtime();
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let dll = root.join("../runtime/ort/onnxruntime.dll");
-        assert!(dll.exists(), "ORT dll missing at {} (dev runtime required)", dll.display());
-        if let Ok(b) = ort::init_from(&dll) {
-            let _ = b.commit();
-        }
         let engine = OnnxEngine::new();
         engine.set_device(DeviceConfig::Cpu); // parity target is the CHUNKING effect, not the EP
 

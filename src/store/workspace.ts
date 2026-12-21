@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { withActionLog } from "../lib/actionLog";
 
-export type WorkspaceView = "arrange" | "editor" | "lab" | "more";
+export type WorkspaceView = "arrange" | "lab" | "more";
 
 interface WorkspaceState {
   view: WorkspaceView;

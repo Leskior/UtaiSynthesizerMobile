@@ -133,11 +133,12 @@ interface DragState {
 
 interface Props {
   segmentId: string;
-  onClose: () => void;
   style?: React.CSSProperties;
+  maximized: boolean;
+  onToggleMaximized: () => void;
 }
 
-export function VocalEditor({ segmentId, onClose, style }: Props) {
+export function VocalEditor({ segmentId, style, maximized, onToggleMaximized }: Props) {
   const { t } = useTranslation();
   const labels = useControlLabels();
   const tracks = useProjectStore((s) => s.tracks);
@@ -198,14 +199,13 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
   previewRegionsRef.current = previewRegions;
 
   const layout = useWorkspaceLayout();
-  const [tool, setTool] = useState<Tool>(() => layout.singlePane ? "hand" : "arrow");
+  const [tool, setTool] = useState<Tool>(() => layout.compact ? "hand" : "arrow");
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [gridOptionsOpen, setGridOptionsOpen] = useState(false);
   const [noteActionsOpen, setNoteActionsOpen] = useState(false);
   const [gridDiv, setGridDiv] = useState(2); // 1/8 default
   const [laneOpen, setLaneOpen] = useState(false); // ② bottom automation lane — collapsed by default (§user)
   const [laneParam, setLaneParam] = useState<LaneView>("loudness");
-  const [maximized, setMaximized] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [waitingForVocal, setWaitingForVocal] = useState(false);
   // GLOBAL render flag (one vocal render at a time) — reactive so every editor's button disables together.
@@ -2151,7 +2151,7 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
 
   if (!part) return null;
 
-  const compactLanes = layout.singlePane && !layout.portrait;
+  const compactLanes = layout.compact && !layout.portrait;
   const previewTitle = playing ? t("vocalEditor.stop") : t("vocalEditor.preview");
   const readyCount = waveform.filter(region => region.audio).length;
   const allReady = waveform.length > 0 && readyCount === waveform.length;
@@ -2182,8 +2182,9 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
 
   return (
     <div
-      className={`vocal-editor${maximized ? " vocal-editor--max" : ""}`}
-      style={maximized ? undefined : style}
+      id="daw-segment-editor"
+      className="vocal-editor"
+      style={style}
       onPointerDownCapture={() => { setActivePane("vocal"); playback.getPreviewContext(); }}
       onFocusCapture={() => setActivePane("vocal")}
     >
@@ -2233,11 +2234,8 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
             <button key={g.div} className={`snap-toggle vocal-grid-btn${gridDiv === g.div ? " active" : ""}`} onClick={() => setGridDiv(g.div)}>{g.key}</button>
           ))}
         </div>
-        <button className="vocal-icon-btn vocal-maximize" title={maximized ? t("vocalEditor.restore") : t("vocalEditor.maximize")} onClick={() => setMaximized((m) => !m)}>
+        <button className="vocal-icon-btn vocal-maximize" title={maximized ? t("vocalEditor.restore") : t("vocalEditor.maximize")} onClick={onToggleMaximized}>
           <svg viewBox="0 0 24 24" width="15" height="15"><path fill="currentColor" d={maximized ? "M8 8h8v8H8V8zM4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4z" : "M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM6 14v4h4v2H4v-6h2zm12 0h2v6h-6v-2h4v-4z"} /></svg>
-        </button>
-        <button className="vocal-icon-btn vocal-close" title={t("vocalEditor.close")} aria-label={t("vocalEditor.close")} onClick={onClose}>
-          <Icon name="close" size={18} /><span>{labels.close}</span>
         </button>
       </div>
       <div className="vocal-editor-body">
@@ -2302,9 +2300,9 @@ export function VocalEditor({ segmentId, onClose, style }: Props) {
             onScroll={scrollTo}
           />
         </div>
-        {inspectorOpen && layout.singlePane && <div className="vocal-inspector-shade" onClick={() => setInspectorOpen(false)} />}
+        {inspectorOpen && layout.compact && <div className="vocal-inspector-shade" onClick={() => setInspectorOpen(false)} />}
         <div className={`vocal-inspector${inspectorOpen ? " is-open" : ""}`}>
-        {layout.singlePane && <button className="vocal-inspector-close" onClick={() => setInspectorOpen(false)}><Icon name="back" size={18} />{t("mobile.pianoRoll")}</button>}
+        {layout.compact && <button className="vocal-inspector-close" onClick={() => setInspectorOpen(false)}><Icon name="back" size={18} />{t("mobile.pianoRoll")}</button>}
         <VocalSidebar
           trackId={part.trackId}
           segmentId={segmentId}

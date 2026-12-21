@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { NodeShell } from "./NodeShell";
 import { useNodeParams } from "./useNodeParams";
 import { ParamSlider, formatRatio } from "./ParamSlider";
-import { VoiceModelPicker, SpeakerSelect, SpeakerBlend, useVoiceModelSelection, GpuExtractRow, VOICE_STRINGS } from "./VoiceModelPicker";
+import { VoiceModelPicker, SpeakerSelect, SpeakerBlend, useVoiceModelSelection, VOICE_STRINGS } from "./VoiceModelPicker";
 import { RVC_DEFAULTS, type SpkMixEntry } from "../../../lib/workflow/voiceDefaults";
 import { voiceHasRangeRecord, voiceHasSpkMix, governingSpeakerId, type VoiceModelEntry } from "../../../store/voice-models";
 import { t18 } from "../../../lib/models/msst-catalog";
@@ -25,7 +25,6 @@ export function RvcNode(props: NodeProps) {
   const noiseScale = (params.noise_scale as number) ?? RVC_DEFAULTS.noise_scale;
   const rmsMixRate = (params.rms_mix_rate as number) ?? RVC_DEFAULTS.rms_mix_rate;
   const l2Normalize = (params.l2_normalize as boolean) ?? RVC_DEFAULTS.l2_normalize;
-  const gpuExtract = (params.gpu_extract as boolean) ?? RVC_DEFAULTS.gpu_extract;
   const rangeExtend = (params.range_extend as boolean) ?? RVC_DEFAULTS.range_extend;
   const rangeFormantFollow = (params.range_formant_follow as number) ?? RVC_DEFAULTS.range_formant_follow;
   const speakerId = (params.speaker_id as number | null) ?? RVC_DEFAULTS.speaker_id;
@@ -129,8 +128,6 @@ export function RvcNode(props: NodeProps) {
               onChange={(v) => updateParams({ range_formant_follow: v })}
             />
             )}
-            <GpuExtractRow value={gpuExtract} lang={lang}
-              onChange={(v) => updateParams({ gpu_extract: v })} />
           </div>
         )}
       </div>

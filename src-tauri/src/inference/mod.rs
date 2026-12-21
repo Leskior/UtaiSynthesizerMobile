@@ -71,9 +71,6 @@ pub struct RvcOptions {
     pub l2_normalize: bool,
     pub resample_sr: u32,
     pub seed: u64,
-    /// Run the aux extractors (ContentVec + RMVPE) on the global GPU device instead of the
-    /// S35 forced-CPU default. Faster, costs VRAM (see ensure_aux_loaded_on rationale).
-    pub gpu_extract: bool,
     /// ② 共振腔/formant — node-level SCALAR in semitones (post-decode formant_warp ratio = 2^(semi/12)).
     /// 0 = no shift (a ratio-1 pass-through, near-lossless). Higher = brighter/younger. Neutralized in the
     /// self-sing render (render_vocal_segment) — the vocal editor owns its own formant lane.
@@ -95,7 +92,6 @@ impl Default for RvcOptions {
             l2_normalize: false,
             resample_sr: 0,
             seed: 0,
-            gpu_extract: false,
             formant: 0.0,
         }
     }
@@ -269,8 +265,6 @@ pub struct SovitsOptions {
     pub enhancer_adaptive_key: i32,
     /// Automatic f0 prediction via `<stem>.f0.onnx` (predict_f0=True semantics).
     pub auto_f0: bool,
-    /// See RvcOptions::gpu_extract.
-    pub gpu_extract: bool,
     /// S40 vocoder resource: registry NAME of an installed NSF-HiFiGAN vocoder
     /// (models/nsf_hifigan/) to use for shallow diffusion + the enhancer.
     /// None / "" = the aux default vocoder (S36 behavior, byte-identical path).
@@ -306,7 +300,6 @@ impl Default for SovitsOptions {
             nsf_enhance: false,
             enhancer_adaptive_key: 0,
             auto_f0: false,
-            gpu_extract: false,
             vocoder_name: None,
             formant: 0.0,
             debug_zero_noise: false,
@@ -360,34 +353,7 @@ struct LoadedVoice {
     session_id: String,
     sample_rate: u32,
     index: Option<Arc<rvc::RvcIndex>>,
-    /// S67c: EP label this voice's session was built on, plus whether the Auto-device CPU
-    /// commit fallback picked it. Re-evaluated on every load_voice cache hit so a fallback
-    /// never sticks once memory frees up (and a GPU session drops to CPU when it can no
-    /// longer afford the smallest DirectML chunk tier). The label is kept for debugging
-    /// (underscored: only `cpu_fallback` is consulted at runtime — S68c warning sweep).
-    _actual_device: String,
-    cpu_fallback: bool,
 }
-
-/// S67c Auto-device CPU fallback band (MB of system available commit). Below FLOOR a
-/// DirectML voice session cannot afford even the smallest chunk tier's worst-case chunk
-/// (rvc::CHUNK_TIERS smallest need = 3000 MB) — under device=Auto the voice silently loads
-/// on CPU instead: Auto's contract is "whatever runs", and the S67 lesson is that SILENT
-/// degradation is only acceptable when the user asked for automatic device choice —
-/// explicit DirectML keeps the loud INFERENCE_LOW_MEMORY path.
-///
-/// MEASUREMENT-FRAME RULE (review round 2): every DML→CPU decision is taken in the
-/// "no voice pools resident" frame — the fresh-build check below runs before the session's
-/// first run allocates anything. The cache-hit path deliberately does NOT demote a resident
-/// DML session: its own multi-GB pools depress `avail`, so a raw floor test there rebuilds
-/// the voice on EVERY run of exactly the machines this exists for (unload → avail recovers
-/// → rebuild on DML → repeat), re-paying the blind first-shape compile each time. Mid-run
-/// exhaustion of a resident session is governed by the engine's pre-shape floor + growth
-/// recycle instead. CEILING only gates the opposite direction (CPU-fallback voice returns
-/// to the GPU) — that check runs with no DML pools resident by construction (the voice IS
-/// on CPU), so the frames match and the band provides real hysteresis.
-const VOICE_CPU_FALLBACK_FLOOR_MB: u64 = 3000;
-const VOICE_CPU_FALLBACK_CEILING_MB: u64 = 3500;
 
 /// Cheap cloneable view of a loaded voice for the pipelines.
 pub struct VoiceHandle {
@@ -400,9 +366,7 @@ pub struct InferenceManager {
     pub engine: engine::OnnxEngine,
     /// Voice sessions keyed by VOICE NAME — model delete/reimport calls unload_voice(name).
     loaded_voices: RwLock<HashMap<String, LoadedVoice>>,
-    /// Aux model sessions (ContentVec variants, RMVPE) keyed by (path, on_gpu) — the same
-    /// file can hold a CPU and a GPU session simultaneously (the engine key embeds the
-    /// device too, so they never collide there either).
+    /// Aux sessions keyed by (path, follows voice instead of fixed CPU class).
     aux_sessions: RwLock<HashMap<(PathBuf, bool), String>>,
     /// Small .npy cache (RMVPE mel filters, so-vits cluster assets) keyed by path.
     npy_cache: RwLock<HashMap<PathBuf, Arc<ndarray::Array2<f32>>>>,
@@ -452,16 +416,9 @@ impl InferenceManager {
             >= run_epoch
     }
 
-    /// Load (or reuse) an aux ONNX session (ContentVec / RMVPE), cached by (path, device).
-    ///
-    /// Default (`on_gpu=false`): CPU — aux extractors are one-shot passes whose fp32
-    /// activations were the dominant VRAM consumer (a 2-min song peaked ~9 GB on GPU,
-    /// S35), and CPU is numerically MORE faithful than the TF32 GPU path (the E2E gate
-    /// ran on CPU). `on_gpu=true` (the per-node GPU特征提取 toggle) follows the global
-    /// device instead — viable since S35's 30 s chunking bounded the activations, but
-    /// still a deliberate user opt-in. mem_pattern stays OFF either way (dynamic T).
-    pub fn ensure_aux_loaded_on(&self, path: &Path, on_gpu: bool) -> Result<String> {
-        let key = (path.to_path_buf(), on_gpu);
+    /// Share the same Android ORT chain but keep the voice and extractor cache keys distinct.
+    fn ensure_aux_session(&self, path: &Path, follow_voice: bool) -> Result<String> {
+        let key = (path.to_path_buf(), follow_voice);
         {
             let cached = self.aux_sessions.read();
             if let Some(sid) = cached.get(&key) {
@@ -470,7 +427,7 @@ impl InferenceManager {
                 }
             }
         }
-        let sid = if on_gpu {
+        let sid = if follow_voice {
             self.engine.load_model_with(&path.to_path_buf(), false)?
         } else {
             self.engine
@@ -480,18 +437,24 @@ impl InferenceManager {
         tracing::info!(
             "Aux model cached: {} ({})",
             path.display(),
-            if on_gpu { "global device" } else { "CPU" }
+            if follow_voice { "global device" } else { "CPU" }
         );
         Ok(sid)
     }
 
-    /// Back-compat wrapper: CPU-forced aux session (the S35 default).
+    /// ContentVec and RMVPE use the CPU-class cache key and stay warm between jobs.
     pub fn ensure_aux_loaded(&self, path: &Path) -> Result<String> {
-        self.ensure_aux_loaded_on(path, false)
+        self.ensure_aux_session(path, false)
     }
 
-    pub fn defer_aux_on(&self, path: &Path, on_gpu: bool) -> Result<String> {
-        self.engine.defer_model(path, if on_gpu { None } else { Some(engine::DeviceConfig::Cpu) })
+    /// ScoreToCV follows the voice model's policy and is reclaimed with working sessions.
+    pub fn ensure_voice_aux_loaded(&self, path: &Path) -> Result<String> {
+        self.ensure_aux_session(path, true)
+    }
+
+    /// Register a lazy ContentVec/RMVPE session without loading its graph up front.
+    pub fn defer_aux(&self, path: &Path) -> Result<String> {
+        self.engine.defer_model(path, Some(engine::DeviceConfig::Cpu))
     }
 
     /// Load a .npy as Array2<f32>, cached by path (mel filters / cluster assets).
@@ -527,61 +490,11 @@ impl InferenceManager {
         index_path: Option<&PathBuf>,
     ) -> Result<()> {
         if self.is_voice_loaded(name) {
-            // S67c: on a cache hit, only the CPU→GPU direction is re-evaluated (a fallback
-            // CPU voice returns to the GPU once commit recovers). The DML→CPU direction is
-            // deliberately NOT taken here — see the measurement-frame rule on
-            // VOICE_CPU_FALLBACK_FLOOR_MB (a resident DML session's own pools depress
-            // `avail` and a raw floor test would rebuild every run). Auto only; any other
-            // preference keeps the hit-path early return byte-identical.
-            let rebuild = {
-                let voices = self.loaded_voices.read();
-                match voices.get(name) {
-                    Some(v)
-                        if v.cpu_fallback
-                            && matches!(self.engine.device(), engine::DeviceConfig::Auto) =>
-                    {
-                        let (_, avail) = engine::system_memory_mb();
-                        avail >= VOICE_CPU_FALLBACK_CEILING_MB
-                    }
-                    _ => false,
-                }
-            };
-            if !rebuild {
-                return Ok(());
-            }
+            return Ok(());
         }
         self.unload_voice(name);
-        // mem_pattern OFF: voice models run per-chunk with varying T (RVC) / whole-segment T
-        // (SoVITS) — dynamic shapes where ORT's memory pattern over-reserves VRAM.
-        let mut session_id = self.engine.load_model_with(model_path, false)?;
-        let mut actual_device = self.engine.resolved_device(&session_id).unwrap_or_default();
-        let mut cpu_fallback = false;
-        // S67c Auto→CPU fallback (rationale on VOICE_CPU_FALLBACK_FLOOR_MB): the probe
-        // build above pays only graph build (~1-2 s, no first-shape ticket — pools are
-        // allocated on the first RUN), so swapping it for a CPU session here is cheap and
-        // only ever happens on memory-starved machines.
-        if matches!(self.engine.device(), engine::DeviceConfig::Auto)
-            && actual_device.contains("DirectML")
-        {
-            let (_, avail) = engine::system_memory_mb();
-            if avail > 0 && avail < VOICE_CPU_FALLBACK_FLOOR_MB {
-                tracing::warn!(
-                    "voice '{}': system available commit {} MB is below the smallest DirectML \
-                     chunk tier ({} MB) — loading this voice on CPU instead (device=Auto \
-                     fallback; it returns to the GPU once memory frees up)",
-                    name, avail, VOICE_CPU_FALLBACK_FLOOR_MB
-                );
-                self.engine.unload_model(&session_id);
-                session_id =
-                    self.engine
-                        .load_model_on(model_path, false, engine::DeviceConfig::Cpu)?;
-                actual_device = self
-                    .engine
-                    .resolved_device(&session_id)
-                    .unwrap_or_else(|| "CPU".to_string());
-                cpu_fallback = true;
-            }
-        }
+        // Dynamic voice graphs do not benefit from a fixed memory pattern.
+        let session_id = self.engine.load_model_with(model_path, false)?;
 
         let index = match (&backend_type, index_path) {
             (VoiceBackendType::Rvc, Some(path)) if path.exists() => {
@@ -602,8 +515,6 @@ impl InferenceManager {
             session_id,
             sample_rate,
             index,
-            _actual_device: actual_device,
-            cpu_fallback,
         };
         self.loaded_voices.write().insert(name.to_string(), voice);
         Ok(())

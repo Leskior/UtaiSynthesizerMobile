@@ -9,6 +9,7 @@ interface TouchCanvasOptions {
   zoom: (factor: number, clientX: number, clientY: number) => void;
   tap?: (x: number, y: number) => void;
   doubleTap?: (x: number, y: number) => void;
+  doubleTapInMouseMode?: boolean;
   hold?: (x: number, y: number) => void;
 }
 
@@ -61,7 +62,7 @@ export function useTouchCanvas(ref: RefObject<HTMLCanvasElement | null>, options
       swallow(e);
       const p = { x: e.clientX, y: e.clientY };
       points.set(e.pointerId, p);
-      if (start && Math.hypot(p.x - start.x, p.y - start.y) > 6) { moved = true; clearHold(); }
+      if (start && Math.hypot(p.x - start.x, p.y - start.y) > 6) { moved = true; lastTap = null; clearHold(); }
       if (editing) { mouse("mousemove", p); return; }
       if (points.size === 1) {
         if (moved) current.current.pan(previous.x - p.x, previous.y - p.y);
@@ -78,13 +79,21 @@ export function useTouchCanvas(ref: RefObject<HTMLCanvasElement | null>, options
       const p = { x: e.clientX, y: e.clientY };
       clearHold();
       points.delete(e.pointerId);
-      if (editing) { mouse("mouseup", p); editing = false; }
-      else if (!moved && !multi && !held && e.type === "pointerup" && start) {
+      const wasEditing = editing;
+      if (wasEditing) { mouse("mouseup", p); editing = false; }
+      if (e.type !== "pointerup") lastTap = null;
+      if ((!wasEditing || current.current.doubleTapInMouseMode) && !moved && !multi && !held && e.type === "pointerup" && start) {
         const now = performance.now();
-        if (now - began > 550) { current.current.hold?.(p.x, p.y); lastTap = null; }
+        if (now - began > 550) {
+          if (!wasEditing) current.current.hold?.(p.x, p.y);
+          lastTap = null;
+        }
         else if (lastTap && now - lastTap.at < 330 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 28) {
           current.current.doubleTap?.(p.x, p.y); lastTap = null;
-        } else { current.current.tap?.(p.x, p.y); lastTap = { ...p, at: now }; }
+        } else {
+          if (!wasEditing) current.current.tap?.(p.x, p.y);
+          lastTap = { ...p, at: now };
+        }
       }
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
       if (!points.size) { start = null; distance = 0; }

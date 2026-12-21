@@ -883,13 +883,10 @@ pub async fn run_rvc(
     let mel_path = aux_path(&app, AUX_RMVPE_MEL, "RMVPE mel filterbank")?;
 
     let path = PathBuf::from(&model_path);
-    // Evict every GPU session this run doesn't own (leftover MSST arena / the SoVITS
-    // fleet / GPU aux extractors with their previous-run arena high-water) BEFORE
-    // loading. Keep = the model itself only; a re-run reloads aux in a couple seconds
-    // and the run's VRAM equals its own footprint (see release_gpu_sessions_except).
+    // Reclaim unrelated working sessions before loading this voice.
     app.inference
         .engine
-        .release_gpu_sessions_except(&[path.clone()]);
+        .release_working_sessions_except(&[path.clone()]);
     app.inference
         .load_voice(
             &voice_name,
@@ -900,15 +897,13 @@ pub async fn run_rvc(
         )
         .map_err(|e| e.to_string())?;
 
-    // gpu_extract: the per-node aux-device toggle (ContentVec + RMVPE only; the voice
-    // synthesizer is on the global device regardless).
     let cv_sid = app
         .inference
-        .ensure_aux_loaded_on(&cv_path, options.gpu_extract)
+        .ensure_aux_loaded(&cv_path)
         .map_err(|e| e.to_string())?;
     let rmvpe_sid = app
         .inference
-        .ensure_aux_loaded_on(&rmvpe_path, options.gpu_extract)
+        .ensure_aux_loaded(&rmvpe_path)
         .map_err(|e| e.to_string())?;
     let mel = app.inference.load_npy(&mel_path).map_err(|e| e.to_string())?;
     let handle = app.inference.voice_handle(&voice_name).map_err(|e| e.to_string())?;
@@ -1067,13 +1062,8 @@ pub async fn run_sovits(
     let mel_path = aux_path(&app, AUX_RMVPE_MEL, "RMVPE mel filterbank")?;
 
     let path = PathBuf::from(&model_path);
-    // Evict every GPU session this run doesn't own (leftover MSST arena / the RVC
-    // family / another voice / GPU aux extractors carrying the previous run's arena
-    // high-water — see release_gpu_sessions_except) BEFORE the quality-path fleet
-    // loads. Keep = this model's own family: consecutive re-renders of the same node
-    // skip the big reloads (main graph + 220 MB denoiser). Path::starts_with is
-    // COMPONENT-wise, so each companion is listed explicitly (the .diffusion dir
-    // covers its contents; a bare `<stem>` would NOT cover `<stem>.f0.onnx`).
+    // Reclaim unrelated working sessions before loading the voice and quality models.
+    // List companions explicitly: Path::starts_with matches path components.
     {
         let mut keep = vec![path.clone()];
         if let (Some(dir), Some(stem)) = (path.parent(), path.file_stem()) {
@@ -1081,7 +1071,7 @@ pub async fn run_sovits(
             keep.push(dir.join(format!("{}.f0.onnx", stem)));
             keep.push(dir.join(format!("{}.diffusion", stem)));
         }
-        app.inference.engine.release_gpu_sessions_except(&keep);
+        app.inference.engine.release_working_sessions_except(&keep);
     }
     app.inference
         .load_voice(
@@ -1106,11 +1096,11 @@ pub async fn run_sovits(
 
     let cv_sid = app
         .inference
-        .ensure_aux_loaded_on(&cv_path, options.gpu_extract)
+        .ensure_aux_loaded(&cv_path)
         .map_err(|e| e.to_string())?;
     let rmvpe_sid = app
         .inference
-        .ensure_aux_loaded_on(&rmvpe_path, options.gpu_extract)
+        .ensure_aux_loaded(&rmvpe_path)
         .map_err(|e| e.to_string())?;
     let mel = app.inference.load_npy(&mel_path).map_err(|e| e.to_string())?;
     let handle = app.inference.voice_handle(&voice_name).map_err(|e| e.to_string())?;
@@ -1687,12 +1677,12 @@ pub struct VocalRenderOptions {
     #[serde(default)]
     pub es_dialect: Option<String>,
     /// Reused SoVITS quality contract (backend=="sovits"): noise_scale/seed/cluster_ratio/spk_mix/speaker_id
-    /// + the shallow/only-diffusion group + NSF enhancer + vocoder + gpu_extract. auto_f0/f0_shift/
+    /// + the shallow/only-diffusion group + NSF enhancer + vocoder. auto_f0/f0_shift/
     /// loudness_envelope/only_diffusion are force-neutralized by the command (they'd break Option-A / need
     /// a source wav the score doesn't have).
     pub sovits: crate::inference::SovitsOptions,
     /// Reused RVC quality contract (backend=="rvc"): index_ratio/protect/l2_normalize/noise_scale/seed/
-    /// speaker_id/spk_mix/gpu_extract. f0_shift/rms_mix_rate are force-neutralized (redundant / no source wav).
+    /// speaker_id/spk_mix. f0_shift/rms_mix_rate are force-neutralized (redundant / no source wav).
     pub rvc: crate::inference::RvcOptions,
 }
 
@@ -2162,7 +2152,7 @@ pub async fn render_vocal_segment(
                     keep.push(dir.join(format!("{}.f0.onnx", stem)));
                     keep.push(dir.join(format!("{}.diffusion", stem)));
                 }
-                app.inference.engine.release_gpu_sessions_except(&keep);
+                app.inference.engine.release_working_sessions_except(&keep);
             }
             app.inference
                 .load_voice(&voice_name, &path, VoiceBackendType::SoVits, sample_rate, None)
@@ -2171,26 +2161,11 @@ pub async fn render_vocal_segment(
             let (diffusion, vocoder, f0_predictor) =
                 resolve_sovits_quality(&app, &entry, dim, hop_size, &mut sv, None)?;
             guard_blend_vs_diffusion(&entry, &sv.spk_mix, diffusion.is_some())?;
-            let cv_sid = app.inference.defer_aux_on(&cv_path, sv.gpu_extract).map_err(|e| e.to_string())?;
-            let rmvpe_sid = app.inference.defer_aux_on(&rmvpe_path, sv.gpu_extract).map_err(|e| e.to_string())?;
+            let cv_sid = app.inference.defer_aux(&cv_path).map_err(|e| e.to_string())?;
+            let rmvpe_sid = app.inference.defer_aux(&rmvpe_path).map_err(|e| e.to_string())?;
             let mel = app.inference.load_npy(&mel_path).map_err(|e| e.to_string())?;
-            // ScoreToCV is the self-sing CONTENT workhorse (net_g already runs on the global device).
-            // ⛔ S147 corrects this comment: it used to claim ScoreToCV was "the #1 render-time cost".
-            // **Measured, production caliber (enhancer on): s2cv 4.1%, net_g 54.7%, vocoder 41.3%,
-            // ALL CPU-side work 1.1%.** net_g alone is 13-20× ScoreToCV (24-28× on the CPU EP), and the
-            // `[perf]` line in score2svc.rs now prints the split on every render so this cannot go stale
-            // again. ⚠ The DECISION below is still right — the number behind it was not.
-            // ⚠ And do NOT read this as "s2cv could move back to CPU": measured CUDA 2.0-2.5s vs CPU
-            // 4.0-7.2s, i.e. +2~5s per pass (×(1+K)), and it would change the output (TF32 vs fp32 on an
-            // ear-validated path). Unlike ContentVec — whose whole-song activations peaked ~9 GB (S35) so it
-            // stays pinned to CPU — ScoreToCV is chunked (sidecar chunk_max_frames ≤400 as a SOFT cut at
-            // SPs; rest-less passages exceed it, and the S84 vowel-clarity twin inflates fast-run chunks
-            // ~1.3-1.5× — still small next to ContentVec, hard-bounded by the twin's 8000-frame fallback).
-            // So load it on the GLOBAL device (on_gpu=true = FOLLOW the device preference, NOT force GPU)
-            // instead of forced-CPU: with the default Auto that probes CUDA→DirectML→CPU and FALLS BACK to
-            // CPU on a GPU-less / incompatible machine (exactly like net_g), so it's fast where a GPU exists
-            // and still runs CPU-only. TF32 blur is fine on this ear-validated path; cv/rmvpe keep the toggle.
-            let s2cv_sid = app.inference.ensure_aux_loaded_on(&s2cv_path, true).map_err(|e| e.to_string())?;
+            // ScoreToCV shares the voice policy and working-session budget.
+            let s2cv_sid = app.inference.ensure_voice_aux_loaded(&s2cv_path).map_err(|e| e.to_string())?;
             let handle = app.inference.voice_handle(&voice_name).map_err(|e| e.to_string())?;
             let cluster = resolve_cluster_asset(&app, &entry, &sv.spk_mix, sv.speaker_id, sv.cluster_ratio);
 
@@ -2358,21 +2333,15 @@ pub async fn render_vocal_segment(
             rv.rms_mix_rate = 1.0;
             rv.formant = 0.0; // audio-node formant is separate from the vocal editor's formant lane/scalar (formant_env)
 
-            app.inference.engine.release_gpu_sessions_except(&[path.clone(), s2cv_path.clone()]);
+            app.inference.engine.release_working_sessions_except(&[path.clone(), s2cv_path.clone()]);
             app.inference
                 .load_voice(&voice_name, &path, VoiceBackendType::Rvc, sample_rate, entry.index_path.as_ref())
                 .map_err(|e| e.to_string())?;
-            let cv_sid = app.inference.defer_aux_on(&cv_path, rv.gpu_extract).map_err(|e| e.to_string())?;
-            let rmvpe_sid = app.inference.defer_aux_on(&rmvpe_path, rv.gpu_extract).map_err(|e| e.to_string())?;
+            let cv_sid = app.inference.defer_aux(&cv_path).map_err(|e| e.to_string())?;
+            let rmvpe_sid = app.inference.defer_aux(&rmvpe_path).map_err(|e| e.to_string())?;
             let mel = app.inference.load_npy(&mel_path).map_err(|e| e.to_string())?;
-            // ScoreToCV on the GLOBAL device (on_gpu=true = FOLLOW the device preference; the default Auto
-            // falls back CUDA→DirectML→CPU, so no GPU-less crash) instead of forced-CPU — it's the self-sing
-            // content workhorse, chunked so VRAM-bounded. See the SoVits arm for full rationale.
-            // ⛔ S147: the "#1 render cost" claim that used to be here is removed. It was never measured on
-            // THIS arm — the RVC render path has no per-stage timing at all (the `[perf]` line lives in the
-            // sovits arm of score2svc.rs), and on the sovits arm the same claim measured 4.1%. Do not
-            // reinstate it, on either arm, without a reading.
-            let s2cv_sid = app.inference.ensure_aux_loaded_on(&s2cv_path, true).map_err(|e| e.to_string())?;
+            // ScoreToCV shares the voice policy and working-session budget.
+            let s2cv_sid = app.inference.ensure_voice_aux_loaded(&s2cv_path).map_err(|e| e.to_string())?;
             let handle = app.inference.voice_handle(&voice_name).map_err(|e| e.to_string())?;
 
             tauri::async_runtime::spawn_blocking(move || {

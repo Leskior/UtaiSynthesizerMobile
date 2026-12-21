@@ -660,9 +660,6 @@ mod peak_guard_tests {
     /// 这一条走**生产自己的出口** [`crate::commands::inference::commit_rendered_audio`]
     /// 的完整来回:交一个峰 1.5 的缓冲,读回来必须**没有一个样本顶到满刻度**。
     /// ⛔ 变异靶:把 `commit_rendered_audio` 里那一句 `peak_guard` 删掉 ⇒ 当场红。
-    ///
-    /// ⭐ 外加一格**源码级**的:mg 台子那一条也必须接着 —— 台子与生产不是同一条链的话,
-    /// 台子上量到的一切都不代表用户听到的东西(S162 为这件事付过学费)。
     #[test]
     fn a_hot_buffer_reaches_the_writer_without_clipping() {
         let samples: Vec<f32> = (0..2000).map(|i| 1.5 * ((i as f32) * 0.031).sin()).collect();
@@ -687,12 +684,5 @@ mod peak_guard_tests {
         // ⛔ 形状成比例(它是标量不是限幅器)—— 拿两个相邻峰的比值当指纹
         let peak = back.iter().map(|v| v.abs()).max().unwrap();
         assert!(peak > 32000, "压过头了:峰只有 {peak}");
-
-        // ⭐ 源码级:mg 台子那一条
-        let mg = include_str!("../inference/score2svc_mg.rs");
-        assert!(
-            mg.contains("peak_guard(&mut result.audio"),
-            "mg 台子没接同一道护栏 —— 台子上量到的东西就不代表生产"
-        );
     }
 }

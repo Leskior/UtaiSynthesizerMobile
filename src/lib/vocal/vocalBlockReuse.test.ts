@@ -38,9 +38,13 @@ it("renders one of three blocks after a committed pitch edit and assembles the p
       })),
     },
   };
+  const legacyOptions = { gpu_extract: true, f0_shift: 0 };
   const track: Track = {
     id: "track", name: "Teto", voiceModel: "Teto", trackType: "vocal", segments: [segment],
-    vocalParams: { ...DEFAULT_VOCAL_PARAMS, backend: "rvc", rangeExtend: true },
+    vocalParams: {
+      ...DEFAULT_VOCAL_PARAMS, backend: "rvc", rangeExtend: true,
+      rvc: legacyOptions, sovits: legacyOptions,
+    },
     volumeDb: 0, pan: 0, muted: false, solo: false, expanded: true, laneControls: {},
   };
   const live = () => useProjectStore.getState().tracks[0]!;
@@ -50,6 +54,11 @@ it("renders one of three blocks after a committed pitch edit and assembles the p
   await renderVocalPart(live(), live().segments[0]!, 120, "voice");
   const initial = renderCalls();
   expect(initial).toHaveLength(3);
+  for (const { args } of initial) {
+    expect(args.options).not.toHaveProperty("rvc.gpu_extract");
+    expect(args.options).not.toHaveProperty("sovits.gpu_extract");
+  }
+  expect(live().vocalParams).toMatchObject({ rvc: { gpu_extract: true }, sovits: { gpu_extract: true } });
 
   useProjectStore.getState().applyNoteEdits("track", "part", { update: { "0": { pitch: 61 } } });
   const edited = live().segments[0]!;

@@ -41,3 +41,14 @@ def prepare_desktop_fixture(work, config):
     mapped_config["run_dir"] = str(target_run)
     mapped_config["workspace"] = str(target_run.parents[2])
     return mapped_config
+
+
+def load_export_hparams(config):
+    """Use the baseline model/data settings, without loading the desktop trainer."""
+    from utai_train.rvc.train_utils import get_hparams_from_file
+
+    run = Path(config["run_dir"])
+    hparams = get_hparams_from_file(run / "config.json")
+    hparams.data.training_files = str(run / "filelist.txt")
+    hparams.sample_rate = config["sample_rate"]
+    return hparams

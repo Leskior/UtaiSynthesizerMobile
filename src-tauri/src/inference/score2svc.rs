@@ -3375,19 +3375,6 @@ fn peak_normalize_to(w: &mut [f32], peak: f32, target: Option<f32>) {
     }
 }
 
-// E1 交叉判别实验 harness(S70,diagnostic #[ignore])— 挂为子模块以复用本文件私有整形函数
-// (zero_voiceless_frames / build_vol_env / pad_sovits_feed / seam_fade / peak_normalize),
-// 生产代码零触碰。详见 score2svc_e1.rs 头注。
-#[cfg(test)]
-#[path = "score2svc_e1.rs"]
-mod e1_tests;
-
-// S84 鹅妈妈快段探针(diagnostic #[ignore])— 同 e1 姿势挂子模块复用本文件私有件
-// (build_note_hz / zero_voiceless_frames / anchor_voiced_phone_f0 / voiceless_onset_flags)。
-#[cfg(test)]
-#[path = "score2svc_mg.rs"]
-mod mg_tests;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4896,11 +4883,7 @@ mod tests {
         use std::path::{Path, PathBuf};
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let dll = root.join("../runtime/ort/onnxruntime.dll");
-        assert!(dll.exists(), "ORT dll missing at {} (dev runtime required)", dll.display());
-        if let Ok(b) = ort::init_from(&dll) {
-            let _ = b.commit();
-        }
+        crate::init_ort_runtime();
         let engine = OnnxEngine::new();
         engine.set_device(DeviceConfig::Cpu);
 
@@ -5003,142 +4986,6 @@ mod tests {
         a.iter().zip(b).fold(0.0f32, |w, (&x, &y)| w.max((x - y).abs()))
     }
 
-    // ── Phase 2 AUDITION (Tier-2): render the fixed score end-to-end through the REAL voice net_g
-    //    (东雪莲 4.1/768, akiko 4.0/256, lengv2 RVC v2/768) and write wavs for the EAR — plus a
-    //    legato-vs-SP A/B demo (§3.4: `ー` sustain continues voiced vs `R` rest = silence). Non-
-    //    deterministic (net_g), so no assert beyond non-silence; the numeric gate is Tier-1. Needs the
-    //    voice models — hence #[ignore]. Run:
-    //      cargo test --lib inference::score2svc::tests::render_audition_wavs -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn render_audition_wavs() {
-        use super::super::engine::DeviceConfig;
-        use std::path::{Path, PathBuf};
-
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let dll = root.join("../runtime/ort/onnxruntime.dll");
-        assert!(dll.exists(), "ORT dll missing at {}", dll.display());
-        if let Ok(b) = ort::init_from(&dll) {
-            let _ = b.commit();
-        }
-        let engine = OnnxEngine::new();
-        engine.set_device(DeviceConfig::Cpu); // deterministic-ish + no GPU setup in a test
-
-        let aux = root.join("../data/models").join(crate::models::AUX_DIR_NAME);
-        let sov = root.join("../data/models/sovits");
-        let rvcd = root.join("../data/models/rvc");
-        let out = PathBuf::from(
-            r"C:\Users\admin\AppData\Local\Temp\claude\D--MyDev-Utai-v2-dev\c0c6255b-6ea4-4b70-b88d-d3f6203bc23a\scratchpad\phase2_audition",
-        );
-        std::fs::create_dir_all(&out).unwrap();
-
-        let s2cv768 = engine.load_model_with(&aux.join("score2cv_768.onnx"), false).unwrap();
-        let s2cv256 = engine.load_model_with(&aux.join("score2cv_256.onnx"), false).unwrap();
-
-        // legato (承前元音, voiced-continuous pitch jump) vs SP rest (silence gap) — §3.4, same 2 notes.
-        const LEGATO: &[(&str, i64, i64)] = &[("か", 60, 80), ("ー", 67, 80), ("お", 67, 80)];
-        const REST: &[(&str, i64, i64)] = &[("か", 60, 80), ("R", 0, 80), ("お", 67, 80)];
-        // note-model contrast (user Q, 2026-07-09): SUSTAIN `ー` at the SAME pitch = ONE held "ka"
-        // (phones [k,a,a], no 2nd consonant) vs REARTIC = two `か` tokens = "ka-ka" (phones [k,a,k,a],
-        // a 2nd 'k' re-attack). Proves the note model distinguishes prolongation from re-articulation.
-        const SUSTAIN: &[(&str, i64, i64)] = &[("か", 60, 80), ("ー", 60, 80)];
-        const REARTIC: &[(&str, i64, i64)] = &[("か", 60, 80), ("か", 60, 80)];
-
-        // Phase-6 signature: bare noteonly f0 (None) + no transpose + no-op cancel/progress = the
-        // Phase-2 render path (this ear test predates the DAW f0/transpose/cancel wiring).
-        let no_cancel = || false;
-        let no_prog = |_: f32| {};
-
-        let mut wrote: Vec<(String, usize, f32, u32)> = Vec::new();
-        let mut save = |name: &str, r: &SynthesisResult| {
-            let peak = r.audio.iter().fold(0.0f32, |a, &v| a.max(v.abs()));
-            write_wav16(&out.join(format!("{name}.wav")), &r.audio, r.sample_rate);
-            wrote.push((name.to_string(), r.audio.len(), peak, r.sample_rate));
-        };
-
-        // Item-1: the score render now drives the SHARED quality path (decode_features / vc_decode), so
-        // the audition builds REAL SovitsModel/RvcModel (contentvec/rmvpe/mel loaded; diffusion/cluster off
-        // for a clean plain-path demo). ContentVec/RMVPE are unused by the score decode tail but the model
-        // struct requires them (auto-f0 off → f0.onnx never loaded → the DAW/noteonly f0 is preserved).
-        let cv256 = engine.load_model_with(&aux.join("contentvec_256l9.onnx"), false).unwrap();
-        let cv768 = engine.load_model_with(&aux.join("contentvec_768l12.onnx"), false).unwrap();
-        let rmvpe = engine.load_model_with(&aux.join("rmvpe_e2e.onnx"), false).unwrap();
-        let rmvpe_mel: Array2<f32> = ndarray_npy::read_npy(&aux.join("rmvpe_mel_filters.npy")).unwrap();
-        let sopts = SovitsOptions { seed: 0, noise_scale: 0.4, ..Default::default() };
-        let ropts = RvcOptions { seed: 0, index_ratio: 0.0, protect: 0.5, ..Default::default() };
-        fn sov_model<'a>(
-            engine: &'a OnnxEngine, voice: &'a str, cv: &'a str, rmvpe: &'a str, mel: &'a Array2<f32>,
-            dim: usize, vol: bool,
-        ) -> SovitsModel<'a> {
-            SovitsModel {
-                engine, voice_session: voice, contentvec_session: cv, rmvpe_session: rmvpe,
-                mel_filters: mel, cluster: None, diffusion: None, vocoder: None,
-                f0_predictor_session: None, sample_rate: 44100, hop_size: 512, features_dim: dim,
-                vol_embedding: vol, phase_bins: None, f0d_cond_channels: None,
-                feed_uv: true, spk_mix: None,
-                // "nearest" = the pre-S69 hardcode → the ear A/B against archived baselines stays
-                // single-variable (f0/uv semantics only). Production reads the voice sidecar's mode.
-                unit_interpolate_mode: "nearest".into(),
-                noise_channels: 192, min_frames: 6,
-            }
-        }
-
-        // These wavs are the ARCHIVED ear-A/B baselines: they predate the S84 valley and clarity
-        // knives, so both stay OFF here and only the emphasis knob rides at its production default.
-        // Keeping the deviation in ONE named value (instead of re-typing the same two literals +
-        // comment on every call) is what makes it obvious these are NOT production settings.
-        let baseline_shaping = ScoreShaping {
-            consonant_emphasis_db: DEFAULT_VOICELESS_ONSET_EMPHASIS_DB,
-            consonant_valley_scale: 0.0,
-            vowel_clarity: false,
-            ..Default::default() // preroll: the baselines were rendered with it ON
-        };
-
-        // akiko 4.0 / 256 (vol-free — cleanest audible on the 256 path)
-        let akiko = engine.load_model_with(&sov.join("akiko_320000.onnx"), false).unwrap();
-        let am = sov_model(&engine, &akiko, &cv256, &rmvpe, &rmvpe_mel, 256, false);
-        save("p2_akiko256_main", &render_score_sovits(&am, &s2cv256, &ja_evts(pr::SCORE), 256, 49, &NoDicts, &sopts, 0.0, baseline_shaping, 0, 0, None, None, None, &no_cancel, &no_prog, None).unwrap());
-        save("p2_akiko256_demo_legato", &render_score_sovits(&am, &s2cv256, &ja_evts(LEGATO), 256, 49, &NoDicts, &sopts, 0.0, baseline_shaping, 0, 0, None, None, None, &no_cancel, &no_prog, None).unwrap());
-        save("p2_akiko256_demo_rest", &render_score_sovits(&am, &s2cv256, &ja_evts(REST), 256, 49, &NoDicts, &sopts, 0.0, baseline_shaping, 0, 0, None, None, None, &no_cancel, &no_prog, None).unwrap());
-        save("p2_akiko256_demo_sustain_same", &render_score_sovits(&am, &s2cv256, &ja_evts(SUSTAIN), 256, 49, &NoDicts, &sopts, 0.0, baseline_shaping, 0, 0, None, None, None, &no_cancel, &no_prog, None).unwrap());
-        save("p2_akiko256_demo_reartic_same", &render_score_sovits(&am, &s2cv256, &ja_evts(REARTIC), 256, 49, &NoDicts, &sopts, 0.0, baseline_shaping, 0, 0, None, None, None, &no_cancel, &no_prog, None).unwrap());
-
-        // 东雪莲 4.1 / 768 (SAME voice as the Python reference; vol_embedding → flat placeholder vol)
-        let dx = engine.load_model_with(&sov.join("Sovits4.1东雪莲主模型.onnx"), false).unwrap();
-        let dm = sov_model(&engine, &dx, &cv768, &rmvpe, &rmvpe_mel, 768, true);
-        save("p2_dongxuelian768_main", &render_score_sovits(&dm, &s2cv768, &ja_evts(pr::SCORE), 768, 49, &NoDicts, &sopts, 0.1, baseline_shaping, 0, 0, None, None, None, &no_cancel, &no_prog, None).unwrap());
-
-        // RVC v2 lengv2 / 768 (100 fps grid; no Python A/B reference — audible + glue self-consistency)
-        let leng = engine.load_model_with(&rvcd.join("lengv2.3.onnx"), false).unwrap();
-        let rm = RvcModel {
-            engine: &engine, voice_session: &leng, contentvec_session: &cv768, rmvpe_session: &rmvpe,
-            mel_filters: &rmvpe_mel, index: None, sample_rate: 48000, features_dim: 768, spk_mix: None,
-            noise_channels: 192, min_frames: 12,
-        };
-        save("p2_rvc_lengv2_main", &render_score_rvc(&rm, &s2cv768, &ja_evts(pr::SCORE), 768, 49, &NoDicts, &ropts, baseline_shaping, 0, 0, None, None, None, &no_cancel, &no_prog, None).unwrap());
-
-        drop(save); // release the &mut wrote borrow before reading it back
-        eprintln!("\n[P2/Tier2] wrote {} wavs to {}", wrote.len(), out.display());
-        for (name, n, peak, sr) in &wrote {
-            eprintln!("  {name}.wav  {:.2}s  peak={:.3}  ({} samples @ {} Hz)", *n as f32 / *sr as f32, peak, n, sr);
-            assert!(*peak > 1e-3, "{name}: rendered audio is silent (peak {})", peak);
-        }
-    }
-
-    fn write_wav16(path: &std::path::Path, samples: &[f32], sr: u32) {
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate: sr,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-        let mut w = hound::WavWriter::create(path, spec).unwrap();
-        for &s in samples {
-            w.write_sample((s.clamp(-1.0, 1.0) * 32767.0) as i16).unwrap();
-        }
-        w.finalize().unwrap();
-    }
-
     // ── STEP 0 (Item-1) COVER DECODE SMOKE (all branches) ────────────────────────────────────────
     //    Runs the REAL cover pipeline (sovits/rvc run_pipeline) end-to-end on a fixed synthetic input,
     //    exercising EVERY branch of the extracted decode tail: plain VITS · vol_embedding · auto-f0 ·
@@ -5167,11 +5014,7 @@ mod tests {
         let read_npy2 = |p: &Path| -> Array2<f32> { ndarray_npy::read_npy(p).unwrap() };
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let dll = root.join("../runtime/ort/onnxruntime.dll");
-        assert!(dll.exists(), "ORT dll missing at {}", dll.display());
-        if let Ok(b) = ort::init_from(&dll) {
-            let _ = b.commit();
-        }
+        crate::init_ort_runtime();
         let engine = OnnxEngine::new();
         engine.set_device(DeviceConfig::Cpu); // deterministic + matches the parity gate
 

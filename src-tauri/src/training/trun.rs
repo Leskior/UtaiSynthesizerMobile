@@ -22,64 +22,10 @@
 //!     aug_gate_report*.json  stop.flag  audition/  diffusion.yaml  diffusion/
 //! ```
 //!
-//! ## Where this module currently stands (batch 2, step ③ landed — the bytes move now)
-//!
-//! * **The RESOLVERS are wired.** [`resolve_run_dir`] and [`run_dirs`] are what every reader of a
-//!   run product goes through — the progress probes, `slot_holds_work`, `frozen_speakers_of_run`,
-//!   `slot_info`, `scan_project_ckpts`, the export context, the audition paths, the storage
-//!   totals. Nothing on disk moved to make that true: with no `runs/` container the answer IS the
-//!   slot root, so the wiring batch was a byte-for-byte no-op that left every reader able to
-//!   address a run once one exists.
-//! * **The MIGRATION now runs**, from [`migrate_all`] at boot and again over the OLD root when a
-//!   data-directory reclaim folds it. ⛔ Always AFTER `tpool::migrate_all` — see that function.
-//! * **Where a START writes** is [`run_dir_for_start`], not [`resolve_run_dir`]: the guards resolve
-//!   the run BEFORE the wipe (they judge the pre-wipe state), and the wipe takes the run directory
-//!   with it.
-//!
-//! The ordering above was the whole point of the change. Moving the bytes before the readers were
-//! run-aware would not merely break a listing; it silently destroys work, because a surprising
-//! number of load-bearing predicates are spelled "is there a `G_*.pth` at the slot root". The
-//! ones measured on this tree, each with what it costs:
-//!
-//! * `has_main_progress` goes false ⇒ `diff_partial_wipe` goes false ⇒ a shallow-diffusion
-//!   「重训」 stops meaning "clear `diffusion/`" and becomes `remove_dir_all_robust(&workspace)`
-//!   — taking the main model's runs AND layout 2's pools with it;
-//! * the same flag drives `eff_aug_copies`: a diffusion run stops INHERITING the main model's
-//!   augmentation count and starts using its own, which rebuilds the shared slices to a different
-//!   recipe under a main model that is still resuming from them. The user changed nothing;
-//! * `slot_holds_work` (named `workspace_holds_work` until step ②) goes false ⇒ the backend's
-//!   refusal of an unconfirmed wipe stops
-//!   firing (the dialog itself hangs off `WorkspaceInfo::exists`, so the prompt stays and only
-//!   the guard disappears), and the sibling-slot `PROJECT_DATASET_IN_USE` pre-check fails open;
-//! * `frozen_speakers` goes empty ⇒ the dataset page's REFUSAL goes with it: emptying a singer
-//!   stops returning `DATASET_SPEAKERS_FROZEN`, the files go, and the speaker set changes under a
-//!   model that can no longer resume from it. (The `drop_empty_speaker_dirs` flag beside it only
-//!   removes an already-empty directory — the refusal is the part that was holding;)
-//! * `project.json`'s `exported[].from_ckpt_rel` stops matching ⇒ every imported checkpoint loses
-//!   `KeptReason::Exported` and becomes a cleanup candidate.
-//!
-//! So the order was: this data layer, then every reader routed through one resolver that accepts
-//! BOTH shapes, and only then the migration. All three are done.
-//!
-//! ⚠ The list above is what breaks if the bytes move FIRST — it is not a list of things still
-//! broken. Each of those readers now takes the run directory, and three of them can no longer be
-//! handed a slot at all: [`RunDir`] is a type only this module can mint, which is what closes the
-//! call sites no test can reach (`training::try_start` above all).
-//!
-//! ## The invariant step ③ establishes
-//!
-//! **layout ≥ 3 ⟹ every run product lives under `runs/`.** It is not automatic — [`run_dir_for_start`]
-//! is what holds it up, and two shapes would break it without that:
-//!
-//! * a full 「重训」 deletes the WHOLE slot, `slot.json` included, so the slot falls back to layout 0
-//!   and the slot root is legitimately the run again (the shape both migrations already handle);
-//! * a slot that had nothing to move is committed at layout 3 with no `runs/` container at all, and
-//!   its first training would otherwise write to the slot root under a marker that says otherwise.
-//!
-//! That second one reads fine today ([`run_dirs`] answers `[slot]` when the container is absent),
-//! and goes silently wrong the moment a SECOND run appears beside it: the slot root stops being
-//! scanned, so those checkpoints leave the archive listing while staying on disk — precisely the
-//! failure `tproject::scan_project_ckpts` exists to end.
+//! [`resolve_run_dir`] and [`run_dirs`] accept both legacy layouts: with no run directories,
+//! readers fall back to the slot root. The migration runs after pool folding, both at boot
+//! and when reclaiming an old data directory. It moves only known run artifacts and updates
+//! project-relative export ledger paths so storage cleanup continues to protect exports.
 
 use std::path::{Path, PathBuf};
 
@@ -118,45 +64,6 @@ pub const SLOT_LAYOUT_RUNS: u32 = 3;
 /// predates it, and absent whenever the write failed. A reader that cannot cope with `None` is a
 /// reader that will one day refuse to open a perfectly good project.
 pub const POOL_REF: &str = "pool.json";
-
-/// The `run.json` key that tells python **this start is supposed to be writing into a run nobody
-/// has trained yet**. Must equal `utai_train.ckpt_guard.FRESH_RUN_KEY`.
-///
-/// ★§F2⒝ ④e 笔 1 — the carrier, landed BEFORE the behaviour it guards, exactly as
-/// [`tpool::IDENTITY_VERSION_KEY`](super::tpool::IDENTITY_VERSION_KEY) was.
-///
-/// ## What it is for
-///
-/// 「重训」 is about to stop erasing the slot and start MINTING a run beside the old ones. The
-/// failure that change can produce is not a crash: if the mint ever hands back a directory that is
-/// already in use — an id that is a pure function of the family (today's [`legacy_run_id`]), a
-/// half-finished migration, a hand-built config — then nothing anywhere notices. `fresh` does not
-/// cross the language boundary at all, an empty `resume_from` is normalised to `"latest"`, and
-/// `ckpt_guard.plan_load` decides purely on whether files exist. So the trainer resumes the OTHER
-/// run and overwrites it, while the UI says a new run has started.
-///
-/// ⚠ Honest scope, because the ④e handover overstated this and the recon caught it: all five
-/// chains DO raise 「没有执行任何训练步」 when the collided run has already reached its target, so
-/// that case is loud today — after the user has paid for the preprocessing. The silent case is the
-/// common one: colliding with a run that is still short of its target, which simply continues it.
-///
-/// ## Why THIS file and not the manifest
-///
-/// `run.json` being rewritten wholesale on every start is a defect for a durable fact (see
-/// [`POOL_REF`] above) and exactly the right property for a per-START signal: it cannot be
-/// inherited. `run_manifest.json` is the opposite and would LIE here — `try_start` reads the old
-/// manifest from the run resolved BEFORE the mint and merge-writes it into the run resolved AFTER
-/// it, so a 「this run is new」 marker placed there would be copied out of the previous run.
-///
-/// ⛔ ABSENT means "not a fresh mint" — the truthful answer for every `run.json` written before
-/// this key existed, and for every hand-built gate config. It is also the fail-SAFE direction:
-/// the guard behind this key can only ever refuse, so a missing key costs nothing but a missing
-/// refusal, whereas a defaulted-true key would refuse legitimate 续训 for everyone.
-/// ⚠ The value is a JSON boolean and python refuses anything else rather than coercing: a writer
-/// that emits `"false"` would otherwise switch the guard ON for every resume, and one that emits
-/// `0`/`""` would switch it OFF forever — silently, which is the one failure a carrier cannot
-/// notice about itself.
-pub const FRESH_RUN_KEY: &str = "run_is_fresh";
 
 /// Staging directory for a run migration in flight. Dot-prefixed for the same reason layout 2's
 /// is: a half-filled `runs/<id>/` would be readable as a run.
@@ -343,68 +250,6 @@ pub fn run_id_for(seed: &str) -> String {
     s
 }
 
-/// Create `<slot>/runs/<id>/` for a run that does not exist yet.
-///
-/// ⛔ Split out of [`run_dir_for_start`] so that its two refusals can be DRIVEN. Both are error
-/// branches on a path whose id is derived from the clock, so inside the caller they were
-/// unreachable from any test — and 「a branch that has never executed is an empty criterion」
-/// (S129). Here a test hands the id in.
-///
-/// * **`RUN_ID_COLLISION`** — ⛔ NOT `create_dir_all`'s idempotence. Landing on an existing run
-///   makes everything below it write into that run: `run_manifest.json` (`try_start`) and
-///   `run.json` (`run_worker`) are both written BEFORE python is spawned, so by the time
-///   `ckpt_guard.refuse_to_resume_into_a_fresh_run` says no, the victim's frozen identity
-///   (`model_slug`, `model_name`) and its recorded version/sample_rate have already been replaced.
-///   Its `weights/<oldslug>*` and `audition/<oldslug>_*` are orphans, and the error the user is
-///   shown talks about something else entirely.
-/// * **`RUN_ID_INVALID`** — [`run_id_is_usable`] is what [`list_runs`] filters on, so an id that
-///   fails it would be written to disk and then be invisible to every per-run reader (gigabytes
-///   that no scan, no cleanup and no archive view can reach).
-fn mint_run_dir(slot: &Path, id: &str) -> Result<RunDir> {
-    if !run_id_is_usable(id) {
-        return Err(UtaiError::Training(format!("RUN_ID_INVALID: {id}")));
-    }
-    let dir = runs_root(slot).join(id);
-    if dir.exists() {
-        return Err(UtaiError::Training(format!("RUN_ID_COLLISION: {}", dir.display())));
-    }
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| UtaiError::Training(format!("RUN_CREATE_FAILED: {e}")))?;
-    Ok(RunDir(dir))
-}
-
-/// The id a NEWLY MINTED run gets — §F2⒝ ④e's 「再训一个」.
-///
-/// ⛔ A different seed namespace from [`legacy_run_id`], and that is the whole point: the legacy id
-/// is a pure function of the FAMILY, so a second run minted from it would land on the existing
-/// directory and `create_dir_all` would hand it back **silently** — 「再训一个」 would then be a
-/// resume that overwrites, which is exactly the failure ④e exists to remove.
-///
-/// ⚠ Still `r` + 12 lowercase hex (it goes through [`run_id_for`]), and that is load-bearing rather
-/// than tidy: the vendored `latest_checkpoint_path` sorts by `int("".join(filter(str.isdigit, …)))`,
-/// `TrainingPage.tsx` recovers a release snapshot's epoch with `/_e(\d+)_s\d+\./` over the whole
-/// project-relative path, and the export ledger keys on the `<family>/runs/<id>/` prefix. Keeping
-/// the SHAPE constant means none of those three had to be re-examined.
-///
-/// ⚠ Not sortable, deliberately: sha256 destroys the ordering of its seed. 「最新的 run」 is
-/// answered by a recorded creation time, not by the id — a fact rather than an artefact of hashing.
-pub fn minted_run_id(family: &str) -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    // nanos + pid + a process-local counter. The counter is what makes two mints inside the same
-    // nanosecond distinct; the caller still asserts the directory does not exist, because a seed
-    // that is merely *unlikely* to repeat is not the same thing as a guarantee.
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    run_id_for(&format!(
-        "mint/{family}/{nanos}/{}/{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
 /// The id the layout migration gives a slot's single pre-existing run.
 ///
 /// Deterministic on purpose: the crash-point leg of the migration verification kills the process
@@ -484,15 +329,7 @@ pub fn run_id_in_rel(rel: &str, family: &str) -> String {
 pub struct RunDir(PathBuf);
 
 impl RunDir {
-    /// ⚠ Only the RESOLVERS may mint one in production — that is the entire guarantee. Tests build
-    /// fixtures directly and are allowed to say so out loud.
-    ///
-    /// ⛔★§F2⒝ ④e — the resolvers are [`resolve_run_dir`], [`run_dirs`], [`run_dir_for_start`] and
-    /// [`mint_run_dir`]. This doc used to name only the first two, and that was **already false**
-    /// before ④e (`run_dir_for_start` constructed three of them) — a reader looking here for 「every
-    /// place a run directory is decided」 would have missed the one the flip had to change. The list
-    /// is load-bearing precisely because this newtype exists so that 「which of two identical-looking
-    /// `&Path`s did I pass」 stops being a question a reviewer has to answer by hand.
+    /// Only the resolvers construct this type in production; tests may build fixtures directly.
     #[cfg(test)]
     pub fn for_test(p: PathBuf) -> Self {
         RunDir(p)
@@ -514,48 +351,6 @@ pub fn pool_of_run(run: &RunDir) -> Option<String> {
     let raw = std::fs::read_to_string(run.path().join(POOL_REF)).ok()?;
     let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
     v["pool_id"].as_str().filter(|s| !s.is_empty()).map(String::from)
-}
-
-/// WHICH run a resolved [`RunDir`] is — `""` when the slot root IS the run (layout ≤ 2).
-///
-/// ★§F2⒝-B2-⑤ / §E2E-M25 — the frontend needs to say 「这个 run 正在训练」 about one ROW, and the
-/// only thing the live snapshot could point at was a path. This is the one place that turns the
-/// resolved directory back into the id the row carries.
-///
-/// ## ⛔ It is NOT a second derivation, and that is the entire design
-///
-/// The answer is handed to [`run_id_in_rel`] — the function whose doc already says a second
-/// derivation of 「which run is this path in」 would be *a second chance to disagree with the ledger
-/// about the same string*. The only work done here is rebuilding the project-relative shape that
-/// function reads: `<family>/runs/<id>/…`. The trailing `_` is not decoration — `run_id_in_rel`
-/// requires a component AFTER the id so that the container listing itself can never be named as a
-/// run, and a run DIRECTORY is exactly that bare shape.
-///
-/// ## The empty answer is a POSITIVE FACT, not a failure
-///
-/// Same contract as [`resolve_run_dir`] and [`run_id_in_rel`]: `""` means「the slot root holds this
-/// run's products」, which is what an unmigrated slot looks like and what `RunDetail.id` carries for
-/// its single row. ⛔ The frontend must therefore never use `""` as「没有 run 在跑」 — that question
-/// is answered by the snapshot's `state`, and conflating the two makes an unmigrated slot's only
-/// row read as「正在训练」forever, idle included.
-///
-/// ⚠ A `run` that is not under `slot` also answers `""`. That is not a case production can reach
-/// (every `RunDir` comes from a resolver that was handed this same slot), and answering loudly here
-/// would mean an error type on a pure string function that four screens read — but it does mean
-/// this function must never be used to VALIDATE the pairing, only to name it.
-///
-/// ⛔ **There is deliberately no `if tail.is_empty()` short-circuit for the slot-root case.** The
-/// first draft had one, and a mutation probe showed it was DEAD: an empty tail formats to
-/// `<family>//_`, which does not carry the `<family>/runs/` prefix, so the delegate already answers
-/// `""` — the same positive fact, decided in the same one place. A branch that no input can
-/// distinguish reads as a guard while guarding nothing, and this file has paid for that shape
-/// before. The property it looked like it was protecting is covered by the ⑴ case of
-/// `a_resolved_run_can_be_named_back_into_the_id_its_row_carries` instead.
-pub fn run_id_of(slot: &Path, family: &str, run: &RunDir) -> String {
-    let Ok(tail) = run.path().strip_prefix(slot) else {
-        return String::new();
-    };
-    run_id_in_rel(&format!("{family}/{}/_", tail.to_string_lossy()), family)
 }
 
 impl std::ops::Deref for RunDir {
@@ -727,86 +522,6 @@ pub fn run_dirs(slot: &Path) -> Result<Vec<RunDir>> {
         return Ok(vec![RunDir(slot.to_path_buf())]);
     }
     Ok(runs.into_iter().map(|r| RunDir(r.dir)).collect())
-}
-
-/// Where a START writes — resolved AFTER the wipe, and it CREATES the directory.
-///
-/// ⛔ A different question from [`resolve_run_dir`], and the difference was a real hole:
-/// `training::try_start` resolves the run BEFORE any deletion (its guards have to judge the
-/// pre-wipe state), then a full 「重训」 removes the whole slot and re-creates only the SLOT root.
-/// Everything written next — `run_manifest.json`, `run.json`, `stop.flag` — addresses a run
-/// directory the wipe deleted. That failure is not loud-and-final either: the first press errors
-/// out with an io NotFound *after* the slot has already been emptied, and the second press
-/// succeeds (no `runs/` left ⇒ the slot root answers), so it reads as a one-off glitch while
-/// having silently taken the slot back to layout 0.
-///
-/// The answers, and why each is a positive fact rather than a fallback:
-/// * **one run** — that is the run, migrated or not;
-/// * **no runs, layout < 3** — the slot root IS the run, exactly as [`resolve_run_dir`] says;
-/// * **no runs, layout ≥ 3** — the marker asserts the container is where runs live, so MINT one
-///   rather than writing beside it. This is what keeps "layout ≥ 3 ⟹ products under `runs/`" true
-///   for a slot that had nothing to move at migration time, and for one whose runs were all
-///   deleted. ★S144 — the id is a FRESH one ([`minted_run_id`]), **not** the family-pure
-///   [`legacy_run_id`] this arm used to reuse: 「删光再训一次」 would otherwise land the new
-///   training on the deleted run's exact `runs/<id>/` path, which is where the export ledger's
-///   `from_ckpt_rel` strings come from (see [`tproject::ExportedModel::source_deleted_ms`] — its
-///   first job exists because those strings used to come back byte-identical);
-/// * **several runs** — answer the one the request names; refuse if it named none.
-///
-/// ## ★★§F2⒝ ④e — `mint`
-///
-/// `mint` is `try_start`'s `mints_fresh_run` (= `req.fresh && !diff_partial_wipe`), i.e. 「这次启动
-/// 会毁掉本 run 的产物吗」. It used to be answered by deleting the whole slot; now it is answered
-/// by writing somewhere else.
-///
-/// ⛔ **`mint` IGNORES `requested`, on purpose.** The frontend's 「再训一个」 sends the id of the
-/// run the user pressed it on — correctly, because every guard above this point has to judge THAT
-/// run's pre-start state. Honouring it here as well is precisely how 「再训一个」 would become
-/// 「resume into the old run and overwrite it」: the guards would pass (they were asked about the
-/// right run) and the training would land on top of it, with `run_is_fresh: true` in `run.json` and
-/// nothing to notice it — the whole failure S126's critic wrote up in five links.
-///
-/// ⛔ Below layout 3 minting still does NOT happen: a first training on an unmigrated slot keeps
-/// today's answer (the slot root), byte for byte, and no `runs/` container appears.
-///
-/// ⚠ **Above it, S144 widened this on purpose, and the rule that used to be here said the
-/// opposite** (「a first training keeps … a first `runs/<id>/` above it, byte for byte」). The
-/// `0 =>` arm serves TWO populations and **nothing on disk tells them apart** — a slot whose runs
-/// were all deleted, and a migrated slot that has never trained. Only the first was costing
-/// anything (the ledger collision above); the second merely gets a different NAME for a directory
-/// that was empty either way, so the widening is priced at exactly that. The caller still decides
-/// the rest — see `training::try_start`, which runs the on-demand fold before the mint so that a
-/// slot can never grow its SECOND run while still below layout 4.
-pub fn run_dir_for_start(
-    slot: &Path,
-    family: &str,
-    requested: Option<&str>,
-    mint: bool,
-) -> Result<RunDir> {
-    let runs = list_runs(slot)?;
-    if mint && !runs.is_empty() {
-        return mint_run_dir(slot, &minted_run_id(family));
-    }
-    match runs.len() {
-        1 => Ok(RunDir(runs.into_iter().next().unwrap().dir)),
-        0 => {
-            if !tpool::read_slot_meta(slot).is_some_and(|m| m.layout >= SLOT_LAYOUT_RUNS) {
-                return Ok(RunDir(slot.to_path_buf()));
-            }
-            mint_run_dir(slot, &minted_run_id(family))
-        }
-        // ★§F2⒝ ④e — several runs is a normal shape now, so the resolver answers the one the
-        // request named rather than refusing outright. `None` still refuses: picking between runs
-        // is a decision the caller has to have made.
-        _ => match requested {
-            Some(id) => resolve_run_dir(slot, Some(id)),
-            None => Err(UtaiError::Training(format!(
-                "RUN_AMBIGUOUS: {} runs in {}",
-                runs.len(),
-                slot.display()
-            ))),
-        },
-    }
 }
 
 // ─────────────────────────── migration (layout 2 → 3) ───────────────────────────
@@ -1169,104 +884,6 @@ mod tests {
         v
     }
 
-    /// ★★★S132 §F2⒝ ④e —— **flip 本身**:「再训一个」头一次真的写到别处去。
-    ///
-    /// ## 这条判据的要害是「无视 requested」
-    ///
-    /// 前端的「再训一个」送的是**用户按下它的那一行 run 的 id**,而且那是**对的** ——
-    /// 上面每一道闸都必须判**那个** run 的启动前状态。危险的是在这里**也**尊重它:
-    /// 闸会全部通过(它们问的是对的 run),训练会落在它上面,`run.json` 里还写着
-    /// `run_is_fresh: true` —— 这正是 S126 批评员用五个环节写下来的那条静默覆盖。
-    ///
-    /// ⚠ 判据必须是**字节级**的:「调用成功 + 目录存在」在那个失败里**也成立**。
-    #[test]
-    fn a_mint_writes_somewhere_new_even_when_the_request_names_an_existing_run() {
-        let data = tmp_data("mint");
-        let slot = project_dir(&data, "p_33333333").join("sovits");
-        let old = legacy_run_id("sovits");
-        touch(&runs_root(&slot).join(&old).join("G_2333333.pth"));
-        touch(&runs_root(&slot).join(&old).join("run_manifest.json"));
-        let before = shape(&runs_root(&slot).join(&old));
-        assert!(!before.is_empty(), "夹具前提:旧 run 里确实有东西");
-
-        // ⑴ 续训:指名旧 run ⇒ 就是它
-        let resumed = run_dir_for_start(&slot, "sovits", Some(&old), false).unwrap();
-        assert_eq!(resumed.path(), runs_root(&slot).join(&old));
-
-        // ⑵ 铸新 + **指名同一个旧 run** ⇒ 必须落在别处
-        let minted = run_dir_for_start(&slot, "sovits", Some(&old), true).unwrap();
-        assert_ne!(
-            minted.path(),
-            runs_root(&slot).join(&old),
-            "「再训一个」落在了它要保留的那个 run 上 —— 训练会从旧步号接着练并覆盖它,\
-             而每一道闸都会通过(它们问的正是这个 run)"
-        );
-        assert!(minted.path().is_dir(), "铸出来的目录必须真的在盘上(python 不会替它建)");
-        assert_eq!(
-            std::fs::read_dir(minted.path()).unwrap().count(),
-            0,
-            "新铸的 run 必须是空的 —— `ckpt_guard.refuse_to_resume_into_a_fresh_run` 之外,\
-             Rust 这一侧也不许把别人的产物交给一个自称新铸的 run"
-        );
-        // ⑶ 旧 run 逐字节不变(「调用成功 + 目录存在」在覆盖那个失败里也成立)
-        assert_eq!(shape(&runs_root(&slot).join(&old)), before, "旧 run 被动过了");
-        // ⑷ 两个 run 都在,而且不指名时**不许**替用户挑
-        assert_eq!(list_runs(&slot).unwrap().len(), 2);
-        assert!(resolve_run_dir(&slot, None).unwrap_err().to_string().contains("RUN_AMBIGUOUS"));
-        // …但**指名**的续训在多 run 槽上照常工作(否则铸出第二个 run 就等于废掉这个槽)
-        assert_eq!(
-            run_dir_for_start(&slot, "sovits", Some(&old), false).unwrap().path(),
-            runs_root(&slot).join(&old)
-        );
-
-        // ⑸ 再铸一个 ⇒ 又一个新目录(id 不是 family 的纯函数了)
-        let third = run_dir_for_start(&slot, "sovits", None, true).unwrap();
-        assert_ne!(third.path(), minted.path());
-        assert_eq!(list_runs(&slot).unwrap().len(), 3);
-
-        // ⑹ 空槽的第一次训练**不铸**:layout ≤ 2 时槽根就是那个 run —— 今天的行为,逐字节不变
-        let fresh_slot = project_dir(&data, "p_44444444").join("rvc");
-        std::fs::create_dir_all(&fresh_slot).unwrap();
-        assert_eq!(
-            run_dir_for_start(&fresh_slot, "rvc", None, true).unwrap().path(),
-            fresh_slot,
-            "一个还什么都没有的槽没有「第二个 run」要长,铸新会白白把产物挪进 runs/ 一层"
-        );
-        let _ = std::fs::remove_dir_all(data);
-    }
-
-    /// ⛔ 撞上一个已经存在的 run 目录必须**响亮拒绝**,不许靠 `create_dir_all` 的幂等交回去。
-    ///
-    /// 因为那之后的每一次写都会落进受害者:`run_manifest.json`(try_start)与 `run.json`
-    /// (run_worker)都在**拉起 python 之前**写完,所以等
-    /// `ckpt_guard.refuse_to_resume_into_a_fresh_run` 说不行的时候,受害 run 的冻结身份
-    /// (`model_slug`/`model_name`)与它记录的 version/sample_rate 已经被换掉了 ——
-    /// 它的 `weights/<旧slug>*` 与 `audition/<旧slug>_*` 当场变孤儿,而用户看到的错误在说别的事。
-    #[test]
-    fn a_mint_that_would_land_on_an_existing_run_refuses() {
-        let data = tmp_data("collide");
-        let slot = project_dir(&data, "p_55555555").join("sovits");
-        touch(&runs_root(&slot).join(legacy_run_id("sovits")).join("G_1.pth"));
-        // ⚠ `minted_run_id` 从时钟派生,所以在 `run_dir_for_start` 内部这条分支**任何测试都够不着**
-        //    ——「一条从没被执行过的错误分支就是一条空判据」。⇒ 铸造点被抽了出来,id 由这里递给它。
-        let taken = legacy_run_id("sovits"); // 已经有一个 run 在这个 id 上
-        let e = mint_run_dir(&slot, &taken).unwrap_err().to_string();
-        assert!(e.contains("RUN_ID_COLLISION"), "{e}");
-        assert!(
-            runs_root(&slot).join(&taken).join("G_1.pth").is_file(),
-            "受害 run 的产物必须一个字节都没被动"
-        );
-        // 另一条同样够不着的:铸出一个 `list_runs` 会滤掉的 id ⇒ 盘上有几个 GB 而每个 run 级读者都看不见
-        let e2 = mint_run_dir(&slot, "diffusion").unwrap_err().to_string();
-        assert!(e2.contains("RUN_ID_INVALID"), "{e2}");
-        assert!(!runs_root(&slot).join("diffusion").exists(), "拒绝之后不许留下目录");
-        // …而正常的 id 照常建
-        assert!(mint_run_dir(&slot, "rabcdef012345").unwrap().path().is_dir());
-        // 两次铸出来的 id 必须不同,否则「再训一个」会自己撞自己
-        assert_ne!(minted_run_id("sovits"), minted_run_id("sovits"));
-        let _ = std::fs::remove_dir_all(data);
-    }
-
     /// ★★S132 §F2⒝ ④e — 「this slot has no `runs/`」 and 「its `runs/` could not be READ」 are
     /// two different answers, and they used to be the same `let Ok(rd) = … else { return out }`.
     ///
@@ -1305,9 +922,8 @@ mod tests {
              blip read as「未迁移的空槽」 (has_main false ⇒ WORKSPACE_MANIFEST_MISSING never fires \
              ⇒ a 续训 silently restarts from the base model)"
         );
-        // and the two resolvers a START goes through refuse rather than answering the slot root
+        // The single-run resolver must not fall back to the slot root either.
         assert!(resolve_run_dir(&slot, None).unwrap_err().to_string().contains("RUNS_DIR_UNREADABLE"));
-        assert!(run_dir_for_start(&slot, "rvc", None, false).unwrap_err().to_string().contains("RUNS_DIR_UNREADABLE"));
     }
 
     /// ⛔ REACHABLE TODAY, and it takes down more than the slot it is in.
@@ -1376,71 +992,6 @@ mod tests {
         let new = format!("rvc/{RUNS_DIR}/{id}/weights/m.pth");
         assert_eq!(run_id_in_rel(&old, "rvc"), "");
         assert_eq!(run_id_in_rel(&new, "rvc"), id);
-    }
-
-    /// ★§F2⒝-B2-⑤ / §E2E-M25 —— naming a RESOLVED run back into the id its ROW carries.
-    ///
-    /// ## Why this is driven through the real resolvers
-    ///
-    /// The whole value of [`run_id_of`] is that the string it produces has to equal the one the
-    /// frontend already has on that row, which comes from [`list_runs`]. Hand-building a `RunDir`
-    /// and asserting against a hand-written id would prove that this function can split a path —
-    /// something nobody doubted — while saying nothing about the only property that matters. So
-    /// every case below resolves a real directory and compares against `list_runs`' own answer.
-    ///
-    /// ⛔ The `""` cases are the load-bearing ones: `""` is a POSITIVE answer here (「the slot root
-    /// holds the run」), and it is also what `RunDetail.id` carries for an unmigrated slot's single
-    /// row. A frontend that reads it as「没有 run 在跑」marks that row as training forever.
-    #[test]
-    fn a_resolved_run_can_be_named_back_into_the_id_its_row_carries() {
-        let data = tmp_data("nameback");
-
-        // ⑴ layout ≤2 — the slot root IS the run, and both sides say so with the same string.
-        let flat = project_dir(&data, "p_44444444").join("rvc");
-        touch(&flat.join("G_2333333.pth"));
-        let flat_run = run_dir_for_start(&flat, "rvc", None, false).unwrap();
-        assert_eq!(flat_run.path(), flat, "夹具前提:未迁移槽解析出来的就是槽根");
-        assert_eq!(
-            run_id_of(&flat, "rvc", &flat_run),
-            "",
-            "未迁移槽的答案必须是空串 —— 它是【肯定事实】,与 `RunDetail.id` 给那一行的值同一个串"
-        );
-        assert!(list_runs(&flat).unwrap().is_empty(), "夹具前提:它还没有 runs/ 容器");
-
-        // ⑵ layout ≥3 — the id must be the one the LISTING reports, not merely「some segment」.
-        let slot = project_dir(&data, "p_55555555").join("sovits");
-        let a = legacy_run_id("sovits");
-        touch(&runs_root(&slot).join(&a).join("G_2333333.pth"));
-        let resumed = run_dir_for_start(&slot, "sovits", Some(&a), false).unwrap();
-        assert_eq!(run_id_of(&slot, "sovits", &resumed), a);
-
-        // ⑶ a MINTED run — the id is not a pure function of the family here, so a naming bug that
-        //    「happens to work」 on the legacy id is visible only on this shape.
-        let minted = run_dir_for_start(&slot, "sovits", Some(&a), true).unwrap();
-        let minted_id = run_id_of(&slot, "sovits", &minted);
-        assert_ne!(minted_id, a, "铸出来的 run 被叫成了旧 run 的名字");
-        assert!(run_id_is_usable(&minted_id), "叫出来的 id 必须还是一个合法 id: {minted_id}");
-
-        // ⑷ ★ the property, stated once against the listing: EVERY run of the slot is named back
-        //   into exactly the id `list_runs` carries. This is what makes the frontend's
-        //   `row.id === liveRunId` comparison a fact rather than a hope.
-        let listed = list_runs(&slot).unwrap();
-        assert_eq!(listed.len(), 2, "夹具前提:这个槽有两个 run(否则下面的循环退化成一格)");
-        for info in &listed {
-            let resolved = resolve_run_dir(&slot, Some(&info.id)).unwrap();
-            assert_eq!(
-                run_id_of(&slot, "sovits", &resolved),
-                info.id,
-                "叫出来的 id 与列表里那一行的 id 不是同一个串"
-            );
-        }
-
-        // ⑸ ⚠ 诚实边界,写成断言而不是注释:一个不在这个槽下面的 run 答的是空串,
-        //    而空串在这里是【槽根就是那个 run】。⇒ 这个函数**只能用来命名,不能用来校验配对**。
-        let alien = project_dir(&data, "p_55555555").join("rvc");
-        assert_eq!(run_id_of(&alien, "rvc", &resumed), "");
-
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]
@@ -1762,66 +1313,6 @@ mod tests {
         );
         assert!(!slot.join(format!("{STAGING_PREFIX}rdeadbeefdead")).exists());
         assert!(runs_root(&slot).join(legacy_run_id("rvc")).join("G_1400.pth").is_file());
-
-        let _ = std::fs::remove_dir_all(data);
-    }
-
-    /// ⛔ Where a START writes, across every shape `try_start` can hand it.
-    ///
-    /// The last arm is the one this batch exists to close, and it is a REGRESSION test rather than
-    /// a design one: `try_start` resolves the run before its guards (they judge the pre-wipe state)
-    /// and a full 「重训」 then deletes the whole slot and re-creates only the slot ROOT. Writing the
-    /// manifest into the pre-wipe answer fails with a bare io NotFound *after* the slot is already
-    /// empty — and the second press succeeds, so it reads as a glitch rather than as "that press
-    /// deleted everything".
-    #[test]
-    fn a_start_always_gets_a_run_directory_that_exists() {
-        let data = tmp_data("start");
-        let id = "p999_5150abcd";
-        let slot = project_dir(&data, id).join("rvc");
-        std::fs::create_dir_all(&slot).unwrap();
-
-        // layout ≤ 2 — the slot root IS the run, and it must NOT mint a container
-        let r = run_dir_for_start(&slot, "rvc", None, false).unwrap();
-        assert_eq!(r.path(), slot);
-        assert!(!runs_root(&slot).exists(), "an unmigrated slot must stay unmigrated");
-
-        // layout 3 with nothing folded (a slot that had nothing to move at migration time, or one
-        // whose runs were all deleted): the marker says runs live in the container, so mint one.
-        // Answering with the slot root here is readable TODAY and goes silently wrong the moment a
-        // second run appears beside it — the products at the root leave `run_dirs`' view entirely.
-        std::fs::write(slot.join(tpool::SLOT_META), br#"{"layout":3}"#).unwrap();
-        let r = run_dir_for_start(&slot, "rvc", None, false).unwrap();
-        // ★S144 — 铸的是一个**新** id,不是 family 的纯函数 `legacy_run_id`。两半都承重:
-        // ⑴ 否定的那半钉的是「删光再训一次」不许落回被删那个 run 的路径(代价在导出账本上,
-        //    机理见 `tproject::delete_run` 与那条 delete→start 的行为腿);
-        // ⑵ 肯定的那半钉的是「铸出来的 id 必须是 `list_runs` 看得见的那个」—— 只写 ⑴ 的话,
-        //    一个铸出任意字符串的实现照样绿,而那是几 GB 谁也扫不到、清不掉、存档页看不见。
-        assert_ne!(r.path(), runs_root(&slot).join(legacy_run_id("rvc")), "id 不许是 family 的纯函数");
-        assert_eq!(r.path().parent(), Some(runs_root(&slot).as_path()), "它必须住在 runs/ 容器里");
-        let listed = list_runs(&slot).unwrap();
-        assert_eq!(listed.len(), 1, "铸完之后 list_runs 只该看见这一个");
-        assert_eq!(run_id_of(&slot, "rvc", &r), listed[0].id, "铸出来的 id 与 list_runs 那一行对不上");
-        assert!(r.is_dir(), "it must CREATE it — run.json is written before python is spawned");
-        assert_eq!(run_dirs(&slot).unwrap(), vec![r.clone()], "and the plural reader must see it");
-
-        // one run: the same answer, idempotently
-        assert_eq!(run_dir_for_start(&slot, "rvc", None, false).unwrap(), r);
-
-        // ★ the wipe: `remove_dir_all(slot)` + `create_dir_all(slot)`, exactly as try_start does.
-        // `slot.json` goes with it, so the slot is honestly back at layout 0.
-        std::fs::remove_dir_all(&slot).unwrap();
-        std::fs::create_dir_all(&slot).unwrap();
-        let r = run_dir_for_start(&slot, "rvc", None, false).unwrap();
-        assert_eq!(r.path(), slot, "a wiped slot is a fresh slot");
-        // …and the write that used to fail now lands
-        std::fs::write(r.join("run_manifest.json"), b"{}").unwrap();
-
-        // several runs: refuse rather than pick. The batch that mints a second one passes an id.
-        touch(&runs_root(&slot).join("ra11111111111").join("G_1.pth"));
-        touch(&runs_root(&slot).join("rb22222222222").join("G_2.pth"));
-        let e = run_dir_for_start(&slot, "rvc", None, false).unwrap_err().to_string();
-        assert!(e.contains("RUN_AMBIGUOUS"), "{e}");
 
         let _ = std::fs::remove_dir_all(data);
     }

@@ -12,11 +12,9 @@
   user-select: none;
 }
 
-/* SynthV-style tab bar (pinned above the scroll body). Square-cornered, flat, accent on the active tab —
-   the app's established flat-tab idiom (cf. .rm-top-tabs), scoped to the sidebar. */
+/* Piano roll tabs stay pinned; the shared selection track supplies the moving highlight. */
 .vsb-tabs {
   flex: none;
-  display: flex;
   gap: 2px;
   padding: 6px 10px 0;
 }
@@ -33,14 +31,9 @@
   border-radius: 0;
   cursor: pointer;
 }
-.vsb-tabs button:hover:not(.active) {
+.vsb-tabs button[aria-pressed=false]:hover {
   color: var(--text-primary);
   border-color: var(--text-muted);
-}
-.vsb-tabs button.active {
-  color: var(--accent-primary);
-  border-color: var(--accent-primary);
-  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
 }
 
 /* scrolling body (the only scroll region) — custom scrollbar (no default browser bar, house style) */

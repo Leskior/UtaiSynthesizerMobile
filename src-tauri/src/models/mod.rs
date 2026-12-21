@@ -2591,48 +2591,16 @@ mod tests {
         );
     }
 
-    /// ★S119 §F9 — the hint only means anything if BOTH ends stay wired: python must record the
-    /// identity, the exporter must carry it into the sidecar, and the stock hash python compares
-    /// against must be the one `commands/assets.rs` actually distributes.
+    /// Desktop-trained models can carry vocoder identity in their config. Keep
+    /// the converter's sidecar contract and the Android import warnings wired.
     #[test]
-    fn s119_vocoder_identity_is_wired_across_python_ts_and_all_three_locales() {
-        static DIFF_PIPELINE_PY: &str =
-            include_str!("../../../training/utai_train/sovits/diff_pipeline.py");
+    fn vocoder_identity_is_wired_across_exporter_and_all_three_locales() {
         static EXPORT_DIFF_PY: &str = include_str!("../../../converter/export_diffusion.py");
-        static ASSETS_RS: &str = include_str!("../commands/assets.rs");
         static BACKEND_ERR_TS: &str = include_str!("../../../src/lib/backendError.ts");
-
-        assert!(
-            DIFF_PIPELINE_PY.contains(r#"config["vocoder"]["utai_identity"] = _vocoder_identity("#),
-            "diff_pipeline.py stopped recording which vocoder a diffusion run is fitted to"
-        );
         assert!(
             EXPORT_DIFF_PY.contains(r#"sidecar["vocoder"] = {"#)
                 && EXPORT_DIFF_PY.contains(r#"(cfg.get("vocoder") or {}).get("utai_identity")"#),
-            "export_diffusion.py stopped carrying the vocoder identity into diffusion.json — the \
-             import hint would then fire on this app's OWN models"
-        );
-
-        // ⛔ ONE source for the stock hash. python hard-codes it (the file may not be present at
-        // import time, so it cannot be re-hashed), and this is what stops that copy from drifting
-        // away from what the downloader actually distributes.
-        let py_hash = DIFF_PIPELINE_PY
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("STOCK_VOCODER_SHA256 = "))
-            .map(|v| v.trim().trim_matches('"').to_string())
-            .expect("diff_pipeline.py must keep STOCK_VOCODER_SHA256 as a plain literal");
-        let catalog_hash = ASSETS_RS
-            .lines()
-            .find(|l| l.contains(r#"rel: "training/sovits/nsf_hifigan/model""#))
-            .and_then(|l| l.rsplit_once("sha256: \""))
-            .and_then(|(_, rest)| rest.split('"').next())
-            .expect("assets.rs must still register training/sovits/nsf_hifigan/model")
-            .to_string();
-        assert_eq!(
-            py_hash, catalog_hash,
-            "diff_pipeline.STOCK_VOCODER_SHA256 no longer matches the vocoder assets.rs \
-             distributes — every model this app exports would be labelled as using a FINE-TUNED \
-             vocoder"
+            "export_diffusion.py must carry the recorded vocoder identity into diffusion.json"
         );
 
         for code in ["WARN_DIFFUSION_VOCODER_CUSTOM", "WARN_DIFFUSION_VOCODER_UNKNOWN"] {

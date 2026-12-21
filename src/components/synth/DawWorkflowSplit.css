@@ -1,22 +1,54 @@
 .daw-split {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   position: relative; /* anchor for the active-pane cue (top line) */
 }
 
-.workflow-divider {
+.daw-split > :is(.vocal-editor, .workflow-editor) { flex: none; }
+.daw-split.editor-snapped > .daw-view { display: none; }
+.daw-split.editor-collapsed > :is(.vocal-editor, .workflow-editor) { display: none; }
+
+.workflow-divider-bar {
   flex: none;
-  height: 6px;
-  cursor: row-resize;
+  height: var(--dock-divider-height);
   background: var(--bg-panel);
   border-top: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
   position: relative;
   z-index: 1;
+}
+
+.workflow-divider {
+  height: 100%;
+  cursor: row-resize;
   touch-action: none;
+  user-select: none;
+}
+.workflow-divider:focus-visible { outline: 1px solid var(--accent-primary); outline-offset: -1px; }
+
+.dock-close {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 44px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--text-secondary);
+}
+.dock-close:is(:hover, :focus-visible, :active) {
+  background: var(--bg-elevated, var(--bg-panel));
+  color: var(--text-primary);
+  outline-offset: -2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dock-close { transition: background-color .16s, color .16s; }
 }
 
 /* Grip hint: a short centered bar (no rounded corners — house style). */
@@ -29,13 +61,15 @@
   height: 2px;
   transform: translate(-50%, -50%);
   background: var(--border-default);
+  pointer-events: none;
 }
 
-.workflow-divider:hover {
+.workflow-divider:is(:hover, :focus-visible) {
   background: var(--bg-elevated, var(--bg-panel));
 }
 
-.workflow-divider:hover::after {
+.workflow-divider:is(:hover, :focus-visible)::after,
+:is(.editor-snapped, .editor-collapsed) .workflow-divider::after {
   background: var(--accent-primary);
 }
 
@@ -46,7 +80,7 @@
    active → a line hugging the divider on the editor's side. Both are overlays (absolute → no layout
    shift) and only appear while the panel is open (`.panel-open`), so a closed panel has no cue and no
    ambiguity. */
-.daw-split.panel-open.pane-timeline::before {
+.daw-split.panel-open.pane-timeline:not(.editor-snapped)::before {
   content: "";
   position: absolute;
   /* At the very TOP sill of the pane — mirrors the workflow cue (which hugs its own top edge). */
@@ -61,8 +95,8 @@
 }
 
 /* node-editor OR ② vocal-editor active → the same cue hugging the divider on the (lower) editor's side. */
-.daw-split.panel-open.pane-workflow .workflow-divider::before,
-.daw-split.panel-open.pane-vocal .workflow-divider::before {
+.daw-split.panel-open.pane-workflow .workflow-divider-bar::before,
+.daw-split.panel-open.pane-vocal .workflow-divider-bar::before {
   content: "";
   position: absolute;
   left: 0;

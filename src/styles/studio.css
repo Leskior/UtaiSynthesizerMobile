@@ -1,5 +1,5 @@
 /* Studio shell. Keep the scoring canvas untouched and animate only chrome. */
-:root { --swift: cubic-bezier(.2,.8,.2,1); --sheet-curve: cubic-bezier(.22,.88,.22,1); }
+:root { --swift: cubic-bezier(.2,.8,.2,1); --sheet-curve: cubic-bezier(.22,.88,.22,1); --arrive-time: .26s; --selection-time: .31s; }
 .app-shell { --text-secondary:#a0b1cf; }
 .app-shell[data-layout=phone] { --radius-md: 8px; --radius-lg: 12px; }
 .app-shell[data-navigation=bottom] { --studio-header: 58px; --studio-nav: 66px; }
@@ -10,9 +10,8 @@
 .app-shell .mobile-project-name { margin-left: 7px; padding-inline: 10px 2px; border-radius: 0; }
 .mobile-project-name b { overflow: hidden; text-overflow: ellipsis; font-weight: 620; }
 .mobile-project-name small { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.settings-categories { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); flex:none; background:var(--bg-surface); padding:4px 8px 8px; gap:3px; }
+.settings-categories { flex:none; background:var(--bg-surface); padding:4px 8px 8px; gap:3px; --selection-frame:4px 8px 8px; --selection-gap:3px; }
 .settings-categories button { min-width:0; min-height:44px; padding:4px 2px; background:none; border:0; color:var(--text-secondary); border-radius:10px; }
-.settings-categories [aria-pressed=true] { color:var(--accent-primary-bright); background:var(--accent-primary-glow); }
 .settings-content [hidden] { display:none !important; }
 @media(prefers-reduced-motion:no-preference) { .settings-content > :not([hidden]) { animation:studio-arrive .22s var(--swift); } }
 .mobile-project-name svg { flex: none; color: var(--text-secondary); }
@@ -26,27 +25,21 @@
 .app-shell .msst-filter { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; padding:8px 12px; }
 .app-shell .msst-filter button { min-height:42px; flex:none; font-size:12px; }
 .app-shell .rm-top-tabs button { min-width:0; padding-inline:5px; min-height:44px; }
-.app-shell .rm-top-tabs button.active { color:#c1aaff; }
+.app-shell .rm-top-tabs { --selection-frame:8px 16px; --selection-gap:8px; --selection-ink:#c1aaff; --selection-fill:#8b5cf621; --selection-line:#a88bff55; }
 @media(max-width:1199px), (max-height:499px) {
   .app-shell:is([data-page=library],[data-page=utility]) { --studio-header:0px; }
   .app-shell:is([data-page=library],[data-page=utility]) .mobile-project-header { display:none; }
   .app-shell:is([data-page=library],[data-page=utility]) .titlebar { border:0; min-height:0; }
 }
-.app-shell[data-page=library] .daw-workspace, .app-shell[data-page=utility] .daw-workspace, .daw-workspace[data-view=lab] { visibility:hidden; }
+.app-shell:not([data-page=arrange]) .daw-workspace { visibility:hidden; }
 .daw-workspace[data-empty=true] > :is(.toolbar,.workspace-status) { display: none; }
 .lab-page { position: absolute; inset: 0; background: var(--bg-base); }
 .app-shell .workspace-nav { overflow: auto; scrollbar-width:none; }
-.studio-tabs { display:grid; isolation:isolate; position:relative; grid-template:repeat(5,60px) / minmax(0,1fr); width:100%; overflow:clip; flex-shrink:0; }
-.studio-tabs > i { position:absolute; z-index:-1; inset:0 0 auto; height:20%; transform:translateY(calc(var(--tab)*100%)); transition:transform .31s var(--swift); pointer-events:none; }
-.studio-tabs > i::before { content:""; position:absolute; inset:3px; background:linear-gradient(120deg,#39c5bb26,#39c5bb10); border:1px solid #39c5bb2b; border-radius:14px; }
-.app-shell[data-navigation=bottom] .studio-tabs { grid-template:1fr / repeat(5,minmax(0,1fr)); }
-.app-shell[data-navigation=bottom] .studio-tabs > i { width:20%; height:100%; transform:translateX(calc(var(--tab)*100%)); }
-.app-shell .workspace-nav .studio-tabs button { min-width:0; min-height:0; background:transparent; border:none; padding:3px 0; transition:color .18s; gap:4px; }
+.studio-tabs { width:100%; overflow:clip; flex-shrink:0; --selection-inset:3px; --selection-radius:14px; --selection-fill:linear-gradient(120deg,#39c5bb26,#39c5bb10); }
+.app-shell .workspace-nav .studio-tabs button { min-width:0; min-height:0; background:transparent; border:none; padding:3px 0; gap:4px; }
 .app-shell .workspace-nav button.active::after { display:none; }
-.studio-tabs button svg { transition:transform .28s var(--swift); }
-.studio-tabs button.active svg { transform:translateY(-1px) scale(1.06); stroke-width:1.9; }
 .app-shell .workspace-nav button.active { color:var(--accent-primary-bright); }
-@media(max-height:499px) { .studio-tabs { grid-template-rows:repeat(5,clamp(44px,18dvh - 10px,54px)); } }
+@media(max-height:499px) { .studio-tabs { --selection-row:clamp(44px,18dvh - 10px,54px); } }
 @media(max-width:359px) { .app-shell[data-navigation=bottom] .titlebar { padding-inline:8px; } .mobile-project-header .chrome-icon { width:40px; } .app-shell .mobile-project-name { margin-left:2px; padding-left:7px; } .app-shell .mobile-project-header:has(.header-save) .mobile-brand { display:none; } }
 
 /* Start and clip picker */
@@ -97,13 +90,30 @@
 .action-sheet-header { padding:8px 18px; }
 .action-sheet-content { padding:16px 18px 22px; }
 .action-sheet button { border-radius:10px; }
-.sheet-tabs { gap:2px; padding:4px; border:0; border-radius:13px; background:var(--bg-deep); }
+.sheet-tabs { gap:2px; padding:4px; border:0; border-radius:13px; background:var(--bg-deep); --selection-frame:4px; --selection-gap:2px; }
 .sheet-tabs button { border:0; }
-.sheet-tabs button.active { background:var(--accent-primary-glow); color:var(--accent-primary-bright); }
 .action-sheet .sheet-menu-items button { border-radius:0; }
 .sheet-project-summary { gap:5px; margin-bottom:16px; }
 .sheet-project-summary strong { font-size:18px; }
 @media(max-width:359px) { .tool-links button { padding:10px; gap:8px; } .tool-links svg { width:34px; height:34px; padding:7px; } }
+
+/* A single highlight glides underneath mutually exclusive choices; only label/icon lifts,
+   so touch targets and text layout never shift. The rail mirrors the grid's padding/gap. */
+.selection-track { display:grid; grid-template-columns:repeat(var(--selection-count),minmax(0,1fr)); isolation:isolate; position:relative; }
+.selection-track[data-axis=y] { grid-template:repeat(var(--selection-count),var(--selection-row,60px)) / minmax(0,1fr); }
+.selection-rail { position:absolute; z-index:-1; inset:var(--selection-frame,0); pointer-events:none; }
+.selection-indicator {
+  position:absolute; inset:0 auto 0 0;
+  width:calc((100% - (var(--selection-count) - 1) * var(--selection-gap,0px)) / var(--selection-count));
+  transform:translateX(calc(var(--selection-index) * (100% + var(--selection-gap,0px))));
+}
+.selection-track[data-axis=y] .selection-indicator { inset:0 0 auto; width:100%; height:calc(100% / var(--selection-count)); transform:translateY(calc(var(--selection-index) * 100%)); }
+.selection-indicator::before { content:""; position:absolute; inset:var(--selection-inset,0); border-radius:var(--selection-radius,10px); background:var(--selection-fill,var(--accent-primary-glow)); border:1px solid var(--selection-line,#39c5bb2b); }
+.selection-track > button { min-width:0; }
+.selection-track > button > span { display:inline-block; }
+.selection-track > button:focus-visible { outline-offset:-2px; }
+.selection-track > button:is([aria-pressed=true],[aria-current=page]) { color:var(--selection-ink,var(--accent-primary-bright)); }
+.vsb-tabs { --selection-frame:6px 10px 0; --selection-gap:2px; --selection-radius:0px; }
 
 @keyframes studio-arrive { from { opacity:.25; transform:translateY(8px); } to { opacity:1; transform:none; } }
 @keyframes marker-read { from { transform:translateX(-128px); opacity:0; } 30% { opacity:1; } to { transform:none; } }
@@ -111,11 +121,18 @@
 @keyframes sheet-slide { from { transform:translateX(100%); } }
 @keyframes studio-appear { from { opacity:0; } }
 @media(prefers-reduced-motion:no-preference) {
-  .workspace-welcome > *, .studio-tools-page, .lab-page:not([hidden]), .sheet-menu-items, .app-content > :is(.settings-panel,.log-viewer,.msst-model-manager) { animation:studio-arrive .26s var(--swift) backwards; }
-  .workspace-welcome .welcome-actions { animation-delay:45ms; }
-  .workspace-welcome .welcome-secondary { animation-delay:90ms; }
-  .ribbon-marker { animation:marker-read 1.25s var(--swift) backwards; }
-  .single-pane[data-view=arrange] .daw-grid, .single-pane[data-view=editor] :is(.vocal-editor,.workflow-editor) { animation:studio-appear .18s ease-out; }
+  .app-shell[data-page=arrange] :is(.workspace-welcome > *, .studio-transport > :is(.toolbar-section,.studio-tools)), .app-shell[data-page=more] .studio-tools-page, .lab-page:not([hidden]), .sheet-menu-items, .app-content > :is(.settings-panel,.log-viewer,.msst-model-manager) { animation:studio-arrive var(--arrive-time) var(--swift) backwards; }
+  .app-shell[data-page=arrange] .workspace-welcome .welcome-actions { animation-delay:45ms; }
+  .app-shell[data-page=arrange] .workspace-welcome .welcome-secondary { animation-delay:90ms; }
+  .app-shell[data-page=arrange] .ribbon-marker { animation:marker-read 1.25s var(--swift) backwards; }
+  /* The editor and timeline stay mounted and do not move: canvas pointers and the real playhead
+     must remain at their current coordinates. Fade them in while the transport rises. */
+  .app-shell[data-page=arrange] :is(.daw-grid:not(.is-empty), .daw-split.panel-open > :is(.vocal-editor,.workflow-editor)) { animation:studio-appear .20s ease-out; }
+  .selection-indicator { transition:transform var(--selection-time) var(--swift); }
+  .selection-track > button { transition:color .18s; }
+  .selection-track > button > :is(span,svg) { transition:transform .28s var(--swift); }
+  .selection-track > button:is([aria-pressed=true],[aria-current=page]) > :is(span,svg) { transform:translateY(-1px); }
+  .selection-track > button:is([aria-pressed=true],[aria-current=page]) > svg { transform:translateY(-1px) scale(1.06); stroke-width:1.9; }
   .action-sheet-backdrop { animation:studio-appear .18s ease-out; }
   .action-sheet-backdrop .action-sheet { animation:sheet-slide .26s var(--sheet-curve); }
   .action-sheet-backdrop[data-sheet-position=bottom] .action-sheet { animation-name:sheet-rise; }
@@ -123,6 +140,6 @@
   :is(.workspace-welcome,.mobile-project-header,.studio-tools-page,.action-sheet,.workspace-nav) button:active:not(:disabled) { transform:scale(.96); transition-duration:.06s; }
 }
 @media(prefers-reduced-motion:reduce) {
-  .studio-tabs > i,.studio-tabs button svg, .app-shell button, .action-sheet button { transition:none !important; }
+  .app-shell button, .action-sheet button { transition:none !important; }
   .app-shell button:active,.action-sheet button:active { transform:none; }
 }

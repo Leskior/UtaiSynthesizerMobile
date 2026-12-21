@@ -40,8 +40,7 @@ fn init_ort() {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("utai_lib=info")),
         )
         .try_init();
-    utai_lib::suppress_windows_dll_error_dialogs();
-    utai_lib::init_ort_runtime(&app_root());
+    utai_lib::init_ort_runtime();
 }
 
 fn oracle_dir() -> PathBuf {

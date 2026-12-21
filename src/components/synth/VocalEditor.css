@@ -10,14 +10,6 @@
   overflow: hidden;
 }
 
-/* ⛶ maximize — cover the whole split area (like TrainingPage), above the tracks + toolbar. */
-.vocal-editor--max {
-  position: absolute;
-  inset: 0;
-  height: auto !important;
-  z-index: var(--z-panel);
-}
-
 .vocal-editor-header {
   display: flex;
   align-items: center;

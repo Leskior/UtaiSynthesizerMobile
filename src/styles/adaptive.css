@@ -26,7 +26,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-primary)
 .header-save { color: var(--accent-primary); border-color: color-mix(in srgb,var(--accent-primary) 35%,transparent); background: var(--accent-primary-glow); }
 .titlebar-left, .titlebar-center { display: none; }
 .daw-workspace { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; }
-.daw-workspace[data-view=more] { visibility: hidden; }
 .more-workspace {
   position: absolute;
   inset: 0;
@@ -37,10 +36,9 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-primary)
 .more-workspace-content { max-width: 860px; margin: 0 auto; padding: clamp(16px, 4vw, 32px); }
 .more-workspace-content h1 { margin: 0 0 20px; font-size: 24px; font-weight: 650; }
 .daw-split { min-height: 0; }
-.toolbar { flex: none; height: 60px; gap: 10px; padding: 8px 14px; background: var(--bg-surface); }
+.toolbar { flex: none; height: 46px; gap: 10px; padding: 2px 14px; background: var(--bg-surface); }
 .toolbar-section { flex: none; }
 .transport-btn { width: 44px; height: 42px; }
-.toolbar .tempo-input { height: 40px; width: 58px; font-size: 15px; }
 .toolbar .time-sig .ut-dropdown-trigger { height: 40px; }
 .toolbar-label { font-size: 10px; letter-spacing: .06em; }
 .toolbar .overview-map { max-width: 240px; }
@@ -53,7 +51,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-primary)
 .studio-tools .studio-add { color: var(--bg-deep); background: var(--accent-primary); border-color: var(--accent-primary); }
 .studio-secondary-tools { display: none; }
 .daw-view { position: relative; min-width: 0; }
-.daw-grid { min-height: 0; grid-template-columns: auto minmax(0,1fr); grid-template-rows: 32px minmax(0,1fr) 28px; }
 .daw-grid.is-empty { visibility: hidden; pointer-events: none; position: absolute; inset: 0; }
 .daw-canvas-container, .daw-tracklist-wrap { min-height: 0; }
 .workspace-welcome { align-self: stretch; margin: auto; padding: 28px clamp(20px,5vw,64px); max-width: 760px; max-height: 100%; width: 100%; overflow-y: auto; }
@@ -184,7 +181,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-primary)
 .track-mute-solo button.active { border-color: var(--accent-primary); color: var(--accent-primary); }
 .track-inspector-form output { color: var(--text-primary); font-family: var(--font-mono); }
 .mobile-track-more { display: none; }
-.editor-tools .studio-zoom { display: none; }
+.arrange-part-picker > summary { padding: 12px 0; cursor: pointer; }
 .sheet-meter { display: flex; align-items: center; gap: 12px; margin: 20px 0; font-size: 13px; }
 .sheet-meter select { min-height: 44px; min-width: 64px; font-size: 15px; }
 
@@ -207,20 +204,15 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-primary)
   .vocal-lane-ctl { max-width: 100%; overflow-x: auto; }
   .mobile-vocal-render { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 6px 12px; color: var(--accent-primary); border-color: var(--accent-primary-dim); }
 }
-.app-shell[data-layout=phone] .toolbar { height: 54px; padding: 6px 10px; }
+.app-shell[data-layout=phone] .toolbar { height: 44px; padding: 2px 6px; }
 .app-shell[data-layout=phone] .toolbar-label { display: none; }
 .app-shell[data-layout=phone] .time-sig { display: none; }
 .app-shell[data-layout=phone] .position-display { font-size: 12px; min-width: 62px; }
 .app-shell[data-layout=phone] .toolbar .transport { gap: 4px; }
-.app-shell[data-layout=phone] .toolbar .tempo-input { width: 52px; font-size: 13px; }
 .app-shell[data-layout=phone] .studio-tools { gap: 4px; }
 .app-shell[data-layout=phone] .studio-tools .studio-zoom { display: none; }
 .app-shell[data-layout=phone] .workspace-status { padding: 4px 10px; min-height: 30px; }
 .app-shell[data-layout=phone] .workspace-status .gesture-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 65%; }
-.single-pane[data-view=editor] .daw-view, .single-pane[data-view=arrange] .vocal-editor, .single-pane[data-view=arrange] .workflow-editor, .single-pane .workflow-divider { display: none; }
-.single-pane[data-view=editor] :is(.vocal-editor,.workflow-editor) { flex: 1; height: auto !important; position: relative; min-height: 0; }
-.single-pane .vocal-editor--max { inset: auto; }
-.single-pane .editor-landing { position: relative; }
 .app-shell[data-layout=phone] .vocal-inspector-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 6px 10px; font-size: 11px; }
 .app-shell[data-layout=phone] .vocal-inspector { display: none; position: absolute; top: 0; right: 0; bottom: 0; width: min(320px,calc(100% - 24px)); background: var(--bg-surface); z-index: 30; border-left: 1px solid var(--border-strong); box-shadow: var(--shadow-lg); }
 .app-shell[data-layout=phone] .vocal-inspector.is-open { display: flex; }
@@ -253,7 +245,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-primary)
 .app-shell[data-layout=phone] .palette-node-label { font-size: 14px; }
 .app-shell[data-layout=phone] .wf-node-label { font-size: 14px; }
 .app-shell[data-layout=phone] .wf-node-body :is(input,select,button) { min-height: 40px; font-size: 13px; }
-.app-shell[data-layout=phone] .workflow-close { width: 40px; }
 .app-shell[data-layout=phone] .react-flow__minimap { display: none; }
 .app-shell[data-layout=phone] .workspace-welcome { padding: 24px 22px; }
 .app-shell[data-layout=phone] .welcome-actions { grid-template-columns: 1fr; }
@@ -298,7 +289,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-primary)
   .workspace-nav button svg { width: 18px; height: 18px; }
   .titlebar { padding: 0 12px; }
   .mobile-project-name small { display: none; }
-  .toolbar { height: 50px !important; }
   .workspace-status { display: none; }
   .welcome-art { display: none; }
   .workspace-welcome { padding: 16px 28px !important; }

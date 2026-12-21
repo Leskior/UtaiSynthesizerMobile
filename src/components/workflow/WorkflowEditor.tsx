@@ -80,7 +80,6 @@ const wfTypeToRfType: Record<string, string> = {
 
 interface Props {
   segmentId: string;
-  onClose: () => void;
   /** Set by the split container so the docked panel takes a fixed (resizable) height. */
   style?: CSSProperties;
 }
@@ -176,7 +175,7 @@ const defaultNodes: Node[] = [
   },
 ];
 
-export function WorkflowEditor({ segmentId, onClose, style }: Props) {
+export function WorkflowEditor({ segmentId, style }: Props) {
   const layout = useWorkspaceLayout();
   const { t } = useTranslation();
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -228,7 +227,7 @@ export function WorkflowEditor({ segmentId, onClose, style }: Props) {
 
   const initialData = segment?.seg.workflow
     ? workflowToReactFlow(segment.seg.workflow)
-    : { nodes: layout.singlePane && layout.portrait ? defaultNodes.map((node, index) => ({ ...node, position: { x: 60, y: 60 + index * 260 } })) : defaultNodes, edges: [] as Edge[] };
+    : { nodes: layout.compact && layout.portrait ? defaultNodes.map((node, index) => ({ ...node, position: { x: 60, y: 60 + index * 260 } })) : defaultNodes, edges: [] as Edge[] };
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialData.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialData.edges);
@@ -963,13 +962,10 @@ export function WorkflowEditor({ segmentId, onClose, style }: Props) {
   const isRunning = effExec?.status === "running";
 
   return (
-    <div className={`workflow-editor${paletteOpen ? " palette-open" : ""}`} style={style} onPointerDownCapture={focusEditor} onFocusCapture={focusEditor}>
+    <div id="daw-segment-editor" className={`workflow-editor${paletteOpen ? " palette-open" : ""}`} style={style} onPointerDownCapture={focusEditor} onFocusCapture={focusEditor}>
       <div className="workflow-header">
         <div className="workflow-header-left">
           <button className="mobile-palette-toggle" aria-expanded={paletteOpen} onClick={() => setPaletteOpen(!paletteOpen)}><Icon name="plus" size={16} />{t("mobile.nodes")}</button>
-          <button className="workflow-close" onClick={onClose}>
-            x
-          </button>
           <span className="workflow-title">
             {t("workflow.title")} — {segmentId.slice(0, 8)}
           </span>

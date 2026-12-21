@@ -126,37 +126,6 @@ export const CODE_KEYS: Record<string, CodeEntry> = {
   // S74b asset-pack reclamation.
   ASSET_DELETE_FAILED: { key: "backend.ASSET_DELETE_FAILED" },
   ASSET_PACK_UNKNOWN: { key: "backend.ASSET_PACK_UNKNOWN" },
-  // S74b CUDA-runtime reclamation. IN_USE is a modal: its remedy is a two-step procedure
-  // (change the device preference, restart) that must not be truncated into a toast.
-  CUDA_DELETE_FAILED: { key: "backend.CUDA_DELETE_FAILED" },
-  CUDA_DELETE_IN_USE: { key: "backend.CUDA_DELETE_IN_USE", modal: true },
-  CUDA_DOWNLOAD_BUSY: { key: "backend.CUDA_DOWNLOAD_BUSY", busy: true },
-  CUDA_GPU_REQUIRED: { key: "backend.CUDA_GPU_REQUIRED" },
-  // S74 modal: the GPU's compute capability is outside the window our shipped CUDA build can run
-  // (too-old, or too-new Blackwell/RTX 50 whose sm_120 ships only broken PTX) — actionable
-  // "use DirectML" guidance. Emitted by the inference engine (explicit CUDA + run-time
-  // classification) and the CUDA-runtime download refusal.
-  CUDA_UNSUPPORTED_GPU: { key: "backend.CUDA_UNSUPPORTED_GPU", modal: true },
-  // S74b: the ORT build is fixed at startup — an explicit DirectML pick cannot be honoured by a
-  // process that loaded the CUDA build (registering the DML EP there access-violates), so the
-  // engine refuses instead of probing. Blocking (explicit pick) → modal.
-  DML_NEEDS_RESTART: { key: "backend.DML_NEEDS_RESTART", modal: true },
-  // S170: the graphics device was lost mid-run (DXGI 0x887A0005/6/7/20 — hung, removed, reset,
-  // driver internal error). Modal: the remedy is user action outside the app (change the inference
-  // device, or install the CUDA runtime), and the text is too long for a toast. The detail the
-  // Rust side attaches is ONLY the HRESULT — the raw ORT C++ exception (build-machine path +
-  // lossily-decoded OS bytes) is deliberately kept out of the user's view and logged instead.
-  // ⚠ S170: this reaches the user on EVERY device pick, Auto included — the transparent Auto
-  // degrade was specified in the same round and deliberately not landed (it would have had zero
-  // executions). The 2026-09-09 community box had picked DirectML explicitly, so it is that box's
-  // message either way.
-  DML_DEVICE_HUNG: { key: "backend.DML_DEVICE_HUNG", modal: true },
-  // ── [utai-android-saf] / [utai-android-ep] ──────────────────────────────────────────────────
-  // Android ships a CPU-only onnxruntime: the explicit CUDA/DirectML branches refuse instead of
-  // handing ORT an execution-provider API pointer it does not have (that was a SIGSEGV at
-  // fault addr 0x0, not a catchable error). These two codes exist only on Android.
-  CUDA_UNSUPPORTED_ON_ANDROID: { key: "backend.CUDA_UNSUPPORTED_ON_ANDROID" },
-  DML_UNSUPPORTED_ON_ANDROID: { key: "backend.DML_UNSUPPORTED_ON_ANDROID" },
   // The file-exchange bridge (commands/files.rs). Android's SAF dialogs resolve `content://` URIs
   // that no `std::fs` consumer can open, so import/export go through a shared folder instead; these
   // are the ways that can fail.
@@ -166,10 +135,6 @@ export const CODE_KEYS: Record<string, CodeEntry> = {
   UNKNOWN_EXCHANGE_KIND: { key: "backend.UNKNOWN_EXCHANGE_KIND" },
   // S66 poisoned-proxy guard (download.rs): a GH proxy answered a download with an HTML page.
   DOWNLOAD_HTML_RESPONSE: { key: "backend.DOWNLOAD_HTML_RESPONSE" },
-  // S66 CUDA local-file install (settings.rs install_cuda_runtime_local).
-  CUDA_LOCAL_NO_FILES: { key: "backend.CUDA_LOCAL_NO_FILES" },
-  CUDA_LOCAL_UNRECOGNIZED: { key: "backend.CUDA_LOCAL_UNRECOGNIZED" },
-  CUDA_LOCAL_BAD_FILE: { key: "backend.CUDA_LOCAL_BAD_FILE" },
   // ⛔S170 config.json integrity (commands/settings.rs). QUARANTINED is a startup fact (App.tsx
   // toasts it from get_config_issue); LOCKED also rides out of `save_config` through every settings
   // command, and is a modal because its remedy is outside the app — move the file by hand, restart.
@@ -314,8 +279,7 @@ export const CODE_KEYS: Record<string, CodeEntry> = {
   FFMPEG_MISSING: { key: "backend.FFMPEG_MISSING" },
   FILE_READ_FAILED: { key: "backend.FILE_READ_FAILED" },
   INDEX_LOAD_FAILED: { key: "backend.INDEX_LOAD_FAILED" },
-  // S67c loud guard: DML new-shape compile refused below the system-commit floor —
-  // replaces the OS silently killing the process mid-allocation on low-memory machines.
+  // ORT allocation failure: keep a localized memory warning and the backend diagnostics.
   INFERENCE_LOW_MEMORY: { key: "backend.INFERENCE_LOW_MEMORY", modal: true },
   INFER_TASK_PANICKED: { key: "backend.INFER_TASK_PANICKED" },
   INSTALL_BUSY: { key: "backend.INSTALL_BUSY", busy: true },

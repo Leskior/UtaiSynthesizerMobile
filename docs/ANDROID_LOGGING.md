@@ -1,6 +1,6 @@
 # Android 日志与问题报告
 
-点击顶部 **日志** 打开面板，可按级别筛选、搜索、调整字体、复制当前筛选结果。面板底部有文字按钮 **导出日志 ZIP**，通过 Android 系统另存为选择位置；导出成功会显示提示。取消选择不会导出或报错。关闭面板后，日志仍持续记录。
+从 **更多 → 日志** 打开面板，可按级别筛选、搜索、调整字体、复制当前筛选结果。面板底部有文字按钮 **导出日志 ZIP**，通过 Android 系统另存为选择位置；导出成功会显示提示。取消选择不会导出或报错。关闭面板后，日志仍持续记录。
 
 ## 记录内容
 
@@ -43,26 +43,10 @@ Android 日志位于应用私有 `files/logs`。按启动时本地时区每日�
 - `src-tauri/src/logging.rs`：文件轮转、保留策略、内存环和 seq。
 - `src-tauri/src/commands/logs.rs` 与 Android `FilesPlugin.diagnostics`：批量写入、导出和系统退出诊断。
 
-前端 `npx vitest run`，原生日志模块 `scripts/android/test-logging.ps1`。后者在 GNU Rust 主机上测试实际 logging.rs，测试夹具只替代无关的 Windows 进程存活查询，不等于整个 Rust crate 或 Android 崩溃测试。具体安装包和设备结果记在 [当前交接](ANDROID_PORT_HANDOFF.md)。
+前端 `npx vitest run`，原生日志模块 `scripts/android/test-logging.ps1`。后者在 GNU Rust 主机上测试实际 logging.rs，测试夹具只替代无关的 Windows 进程存活查询，不等于整个 Rust crate 或 Android 崩溃测试。
 
 ## 2026-11-03 CPU 诊断
 
-2026-11-03 增加推理线程配置、进程 CPU 时间、允许核心和线程采样，以及真实 Android RSS/可用内存诊断；字段含义与限制见 [性能排查](ANDROID_PERFORMANCE_2026-11-03.md)。下载状态轮询不逐次写入活动日志，避免新进度列表淹没用户操作。
+2026-11-03 增加推理线程配置、进程 CPU 时间、允许核心和线程采样，以及真实 Android RSS/可用内存诊断。下载状态轮询不逐次写入活动日志，避免新进度列表淹没用户操作。
 
-## 2026-11-02 设备验收
-
-执行者：助手，通过 ADB、已授权的桌面控制及调试 WebView 操作生产界面。环境为应用宝 5.10.7600.6676、Android 13 x86_64，经 Houdini 执行 ARM64。安装包 SHA-256 为 `9d7c17d9868963ae1dbeba42eb85323f558a6f1cb3534b53c8e13225c90c9362`，42,610,610 字节，0.12.4 / 12004；设备 `base.apk` hash 相同，v2 签名验证通过。
-
-| 验收 | 结果 |
-| --- | --- |
-| 添加 MIDI 轨、速度改为 142、撤销到 120、重做到 142 | 真实 React 控件与快捷键操作；日志保留 BPM 142、轨道动作、undo/redo |
-| 文件菜单保存新工程 | 系统另存为写出 `Untitled.usp`；日志包含 content URI、相同操作 ID 的开始/完成、61ms 耗时 |
-| 受控异常 | 标记 `[logging-selftest]` 的 console.error、未捕获错误、Promise 拒绝各记录一次，包含堆栈，应用保持可用；这些不是产品故障 |
-| 取消日志导出 | 系统返回空 files，未调用 export_logs，也未提示导出成功 |
-| 面板筛选“错误”后点击“导出日志 ZIP” | 系统保存成功，显示“日志 ZIP 已导出”；完整 ZIP 仍包含 INFO，不受筛选限制 |
-| 拉回 ZIP 检查 | 13,132 字节，CRC 正常；recent-session 含 73 行/61 个前端事件、全部上述动作、异常和导出开始；导出完成在打包快照之后记录 |
-| Android 系统诊断 | support-info 含 android/aarch64、SDK33、系统 ABI 和最近 3 条进程退出记录；本次系统没有提供 trace，未声称实测 native 崩溃跟踪输出 |
-| 增量游标/时间 | 实际 afterSeq 查询仅返回更大 seq；快照序号严格递增，时间为 UTC+08:00 |
-| 私有文件与复制反馈 | 实际读取私有日志，含工程动作和受控异常；桌面真实点击复制显示成功。无焦点的 CDP 写入失败显示提示，CDP 读剪贴板被权限拒绝，未声称读回内容已验证 |
-
-前端 337 项通过、4 项跳过；原生日志模块 6 项通过；ARM64 Rust/Kotlin/Gradle 构建与打包校验通过。本地证据位于 `../_rt/logging-device-20261102/`（`ui-export.zip`、`after-export.json`、`verification.json`、`cursor.json`），构建/测试日志前缀为 `../_rt/android-logging-`。日志保留及队列边界见上文；未在真机强杀/存储耗尽条件下证明无损记录。
+分享 ZIP 前请自行检查是否含本地路径、工程名称或其他不愿公开的信息；不要把原始日志提交到 Git。

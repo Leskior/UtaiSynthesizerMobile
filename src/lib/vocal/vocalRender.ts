@@ -9,7 +9,7 @@ import { invoke } from "../invoke";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useVocalRenderStore } from "../../store/vocal-render";
 import type { RenderProgressEvent } from "./renderProgress";
-import { RVC_DEFAULTS, SOVITS_DEFAULTS, type RvcOptions, type SovitsOptions } from "../workflow/voiceDefaults";
+import { buildVoiceOptions, RVC_DEFAULTS, SOVITS_DEFAULTS, type RvcOptions, type SovitsOptions } from "../workflow/voiceDefaults";
 import { evalF0CentsFrames, evalCurveAt } from "../f0eval";
 import { isBreathLyric, isRestLyric, isSilentLyric, vocalTokens, ZERO_TRANSITION, DEFAULT_CONSONANT_EMPHASIS_DB, DEFAULT_CONSONANT_VALLEY, type VocalTokens } from "../vocalNotes";
 import { DEFAULT_LANG_ID, effLangId } from "./languages";
@@ -1384,8 +1384,8 @@ export function vocalRenderOptions(vp: VocalTrackParams): VocalRenderOptions {
     consonant_preroll: vp.consonantPreroll !== false,
     phoneme_set: vp.phonemeSet ?? null,
     es_dialect: vp.esDialect ?? null,
-    sovits: { ...SOVITS_DEFAULTS, ...(vp.sovits ?? {}) },
-    rvc: { ...RVC_DEFAULTS, ...(vp.rvc ?? {}) },
+    sovits: buildVoiceOptions(SOVITS_DEFAULTS, vp.sovits ?? {}),
+    rvc: buildVoiceOptions(RVC_DEFAULTS, vp.rvc ?? {}),
   };
 }
 

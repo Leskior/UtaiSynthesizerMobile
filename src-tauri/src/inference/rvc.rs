@@ -38,30 +38,11 @@ const WINDOW: usize = 160;
 // fp32 config values (config.py: x_pad/x_query/x_center/x_max = 1/6/38/41 when not half)
 const X_PAD: usize = 1;
 
-/// S67c: silence-seek chunking tier. Upstream RVC itself selects these by device memory
-/// (config.py device_config: 3/10/60/65 fp16, 1/6/38/41 fp32 — our former constants —
-/// and 1/5/30/32 for ≤4 GB cards), so picking a smaller tier on a memory-starved
-/// DirectML box ADOPTS the upstream mechanism rather than inventing numbers. x_pad stays
-/// 1 in every tier (matching both upstream low tiers), so the seam mechanics (t_pad
-/// reflect-pad + t_pad_tgt trim) are byte-identical across tiers — a tier only moves
-/// WHERE the silence-seek cuts land, the same difference two upstream users with
-/// different cards always had. Different cuts ⇒ different outputs, but net_g is
-/// graph-stochastic run-to-run anyway (S54) — there is no fixed-output contract to break.
+/// Silence-seek chunk profile. Android uses the same default as upstream RVC fp32.
 struct ChunkTier {
     x_query: usize,
     x_center: usize,
     x_max: usize,
-    /// Minimum system-wide available commit (MB) to afford this tier on DirectML.
-    /// Calibrated against the tier's WORST-CASE chunk, not x_max: consecutive opt_ts cuts
-    /// can land t_query early and t_query late, so a mid-song chunk reaches
-    /// x_center + 2·x_query (+ 2 s pads) — review round 2 caught the original x_max-based
-    /// table under-providing by 20-40%. Formula: measured lengv2.3 ticket curve
-    /// (ticket_size_by_t, ~98 MB/s linear: 43 s→4206 MB, 34 s→3361, 19 s→1704, 10 s→820)
-    /// extrapolated to worst_t = x_center + 2·x_query + 2, × 1.3 model-variance headroom
-    /// + 1 GB cushion. This table is a first line, not an absolute no-OOM guarantee —
-    /// mid-run exhaustion is layered off to the S67b growth-recycle loop, the engine's
-    /// pre-shape floor, and the Auto CPU fallback.
-    need_mb: u64,
 }
 
 /// S165 -- `UTAI_COVER_FLATTEN_MS=<ms>`: lift the quiet stretches of the input envelope
@@ -123,46 +104,11 @@ fn cover_flatten_two_sided() -> bool {
 }
 
 const CHUNK_TIERS: &[ChunkTier] = &[
-    ChunkTier { x_query: 6, x_center: 38, x_max: 41, need_mb: 7800 }, // upstream fp32/5G (default); worst 52 s
-    ChunkTier { x_query: 5, x_center: 30, x_max: 32, need_mb: 6500 }, // upstream ≤4GB tier; worst 42 s
-    ChunkTier { x_query: 4, x_center: 17, x_max: 19, need_mb: 4550 }, // S67c sub-tier; worst 27 s
-    ChunkTier { x_query: 2, x_center: 9, x_max: 10, need_mb: 3000 },  // S67c smallest; worst 15 s
+    ChunkTier { x_query: 6, x_center: 38, x_max: 41 }, // default RVC fp32 profile
+    ChunkTier { x_query: 5, x_center: 30, x_max: 32 },
+    ChunkTier { x_query: 4, x_center: 17, x_max: 19 },
+    ChunkTier { x_query: 2, x_center: 9, x_max: 10 },
 ];
-
-/// Pick the chunking tier for this run. Non-DirectML devices always get tier 0 — the
-/// former hardcoded constants, byte-identical behavior (CUDA's BFC arena reuses across
-/// shapes, S31; CPU pays no shape ticket at all). On DirectML the first tier whose
-/// `need_mb` fits the CURRENT system available commit wins; if even the smallest doesn't
-/// fit, the smallest is used anyway — the engine's INFERENCE_LOW_MEMORY floor (and the
-/// Auto-device CPU fallback in load_voice) guard the truly hopeless cases.
-/// S165 §103 —— 每个 session 记住它选定的 chunk tier。见 [`pick_chunk_tier`] 里的理由。
-/// ⚠ 跨 session 的状态,所以是进程级的;`UTAI_RVC_TIER_MEMO=0` 可关(安全阀)。
-static TIER_MEMO: std::sync::Mutex<Option<(String, &'static ChunkTier)>> =
-    std::sync::Mutex::new(None);
-
-fn tier_memo_enabled() -> bool {
-    !std::env::var("UTAI_RVC_TIER_MEMO").map(|v| v.trim() == "0").unwrap_or(false)
-}
-
-fn tier_memo_get(session_id: &str) -> Option<&'static ChunkTier> {
-    TIER_MEMO
-        .lock()
-        .ok()?
-        .as_ref()
-        .and_then(|(id, t)| (id == session_id).then_some(*t))
-}
-
-fn tier_memo_set(session_id: &str, tier: &'static ChunkTier) {
-    if let Ok(mut g) = TIER_MEMO.lock() {
-        *g = Some((session_id.to_string(), tier));
-    }
-}
-
-fn tier_memo_clear() {
-    if let Ok(mut g) = TIER_MEMO.lock() {
-        *g = None;
-    }
-}
 
 thread_local! {
     /// S165 §100 —— 这一首歌选定的 chunk tier。见 [`tier_for_this_song`]。
@@ -180,23 +126,9 @@ impl Drop for TierLock {
     }
 }
 
-/// 整首歌用同一个 chunk tier —— **最外层选一次,donor 递归照用**。
-///
-/// ⛔ 为什么必须锁住(S165 §100,一整天的 A/B 全毁在这上面):
-/// tier 是按**当下可用 commit** 选的,而 WDDM 把显存算进 commit,一次渲染就占掉 7 GB 上下。
-/// donor 死区是自递归调用 `run_pipeline` 的,于是每渲一段就重选一次 tier(实测一条臂里 61 次)。
-/// 后面几十次都看见 commit 已经很紧 ⇒ 降 tier ⇒ **而降 tier 就是换一个新输入 shape,
-/// 要再付一张 DirectML first-shape ticket(单张 1.7-3.4 GB)** ⇒ commit 更紧 ⇒ 再降。
-/// **越紧越降,越降越紧**,一条臂里从 32 s 一路掉到 10 s。
-///
-/// 代价不是省内存而是质量:同一份素材、同一个二进制,
-/// **tier 32 s 的臂坏帧率 6.2-6.4 %,tier 19 s 的 13.0-13.6 %** —— 整整翻倍。
-/// 用户社区报的"内存问题"、以及跨臂 A/B 莫名其妙对不上,都是这一条。
-///
-/// 锁住之后三件事同时成立:降级螺旋断掉、shape 只有一种(只付一张 ticket)、
-/// 同一次渲染里各段可比。⚠ 锁的是**一首歌**,不是进程 —— 下一首重新按当时的内存选。
-fn tier_for_this_song(engine: &OnnxEngine, voice_session: &str) -> (&'static ChunkTier, TierLock) {
-    tier_for_this_song_with(|| pick_chunk_tier(engine, voice_session))
+/// Pick once per outer render so recursive donor passes reuse its profile.
+fn tier_for_this_song() -> (&'static ChunkTier, TierLock) {
+    tier_for_this_song_with(pick_chunk_tier)
 }
 
 /// [`tier_for_this_song`] 的锁那一半,与引擎解耦以便判据能直接钉住嵌套行为。
@@ -213,16 +145,7 @@ fn tier_for_this_song_with(
     })
 }
 
-/// ⭐⭐ S165 —— `UTAI_RVC_CHUNK_MAX_S=<秒>` 把 chunk tier **钉死**在不大于它的第一档。
-///
-/// ⛔⛔ 为什么必须有它:tier 是按【渲染那一刻的可用 commit】选的,**不是配置的一部分**
-///    ⇒ 同一份代码、同一条命令,两条臂可以跑出不同的 tier;而实测 19 s 臂的坏率
-///    **13.0-13.6 %**、32 s 臂 **6.2-6.4 %**(整整翻倍)⇒ **任何 A/B 都可能是这个在说话**,
-///    而不是被测的那把刀。S165 这一天里它坏掉过三次对照。
-///    ⚠ 光靠「渲染前等 commit 回到 7900 MB」拦不住:等到的那一刻与 tier 真正被选的那一刻
-///    之间隔着模型加载,中间还会被别的进程吃掉。
-/// ⚙ 不设 = 今天的自动选择(**逐位不变**);设了就绕过自动选择与 session memo。
-/// ⛔ 它**不保证**这一档跑得起来 —— 钉高了就该 OOM,那是使用者的选择,不是这里的判断。
+/// For controlled A/B renders, pin the largest chunk profile at or below this value.
 fn chunk_max_s() -> Option<f32> {
     chunk_max_s_from(std::env::var("UTAI_RVC_CHUNK_MAX_S").ok().as_deref())
 }
@@ -232,13 +155,7 @@ fn chunk_max_s_from(v: Option<&str>) -> Option<f32> {
     let v: f32 = v?.trim().parse().ok()?;
     (v > 0.0).then_some(v)
 }
-fn pick_chunk_tier(engine: &OnnxEngine, voice_session: &str) -> &'static ChunkTier {
-    // A concurrently evicted session resolves to None (reload-on-miss rebuilds it inside
-    // run_typed, AFTER this pick) — fall back to the global preference so an explicit
-    // DirectML choice never silently loses the tiering (review round 2). Auto stays
-    // conservative-false: the window is one eviction race wide, and guessing DML on a
-    // CUDA box would needlessly shorten its chunks.
-    // ⭐ 钉死的 tier 绕过自动选择与 session memo。见 [`chunk_max_s`]。
+fn pick_chunk_tier() -> &'static ChunkTier {
     if let Some(pin) = chunk_max_s() {
         let t = CHUNK_TIERS
             .iter()
@@ -250,62 +167,7 @@ fn pick_chunk_tier(engine: &OnnxEngine, voice_session: &str) -> &'static ChunkTi
         );
         return t;
     }
-    let resolved = engine.resolved_device(voice_session);
-    let is_dml = resolved
-        .as_deref()
-        .map(|d| d.contains("DirectML"))
-        .unwrap_or_else(|| {
-            matches!(engine.device(), super::engine::DeviceConfig::DirectMl { .. })
-        });
-    if !is_dml {
-        return &CHUNK_TIERS[0];
-    }
-    // S165 §103 -- a loaded session has ALREADY paid for its shape.
-    //
-    // The tier decides the chunk length, the chunk length decides the input shape, and a new
-    // input shape is what costs a DirectML first-shape ticket (1.7-3.4 GB). So the question
-    // this function is really asking is "can I afford a ticket", and once the session is up
-    // holding one, the answer for THAT shape is yes -- the memory is already committed. Asking
-    // again per song and seeing a low number gets it exactly backwards: it switches to a
-    // shorter chunk, which is a NEW shape, which buys a SECOND ticket. That is the loop that
-    // walked this machine from 32 s down to 10 s, at twice the defect rate.
-    //
-    // So: remember the tier per session, and reuse it for as long as that session is alive.
-    // Nothing is being relaxed here -- reuse allocates nothing, it declines to allocate again.
-    // When the session is gone (evicted, device switched) the ticket went with it and the
-    // next pick starts fresh from whatever memory actually exists.
-    if tier_memo_enabled() {
-        if resolved.is_some() {
-            if let Some(t) = tier_memo_get(voice_session) {
-                tracing::info!(
-                    "RVC chunk tier reused (x_max={} s) — this session already holds its                      first-shape ticket; re-asking would only buy a second one (S165)",
-                    t.x_max
-                );
-                return t;
-            }
-        } else {
-            tier_memo_clear();
-        }
-    }
-    let (_, avail) = super::engine::system_memory_mb();
-    if avail == 0 {
-        return &CHUNK_TIERS[0]; // measurement failed — keep the default tier
-    }
-    let tier = CHUNK_TIERS
-        .iter()
-        .find(|t| avail >= t.need_mb)
-        .unwrap_or(CHUNK_TIERS.last().expect("tiers non-empty"));
-    if tier_memo_enabled() {
-        tier_memo_set(voice_session, tier);
-    }
-    if tier.x_max != CHUNK_TIERS[0].x_max {
-        tracing::info!(
-            "RVC chunk tier lowered to x_max={} s (system available commit {} MB; DirectML \
-             first-shape pool scales with chunk length — upstream low-memory tiering)",
-            tier.x_max, avail
-        );
-    }
-    tier
+    &CHUNK_TIERS[0]
 }
 
 /// RVC retrieval index loaded from .npy [N, dim] — raw vectors + precomputed |v|²
@@ -1296,7 +1158,7 @@ pub fn run_pipeline(
     }
     let audio_f = audio_f;
 
-    let (tier, _tier_lock) = tier_for_this_song(m.engine, m.voice_session);
+    let (tier, _tier_lock) = tier_for_this_song();
     let t_pad = SR * X_PAD;
     let t_pad_tgt = m.sample_rate as usize * X_PAD;
     let t_pad2 = t_pad * 2;
@@ -2235,56 +2097,7 @@ mod tests {
         );
     }
 
-    /// S165 §103 —— **session 还活着就复用它那一档 tier**,别再去问"内存够不够"。
-    ///
-    /// tier 决定 chunk 长度,chunk 长度决定输入 shape,而**新 shape 才要付 DirectML
-    /// first-shape ticket(1.7-3.4 GB)**。session 已经举着一张了 ⇒ 那个 shape 不用再买。
-    /// 每首歌重问一次、看见内存紧就换更短的 chunk,恰恰是**再买一张** —— 这就是把这台机器
-    /// 从 32 s 一路推到 10 s、缺陷率翻倍的那个循环。
-    ///
-    /// ⚠ 复用**不分配任何东西**,它只是拒绝再分配一次,所以这里没有放宽任何门槛。
-    /// session 没了(被驱逐 / 换设备)⇒ ticket 也没了 ⇒ 必须重新按当时真实的内存选。
-    #[test]
-    fn a_live_session_keeps_the_tier_it_already_paid_for() {
-        let sid = "test-session-A";
-        super::tier_memo_clear();
-        assert!(super::tier_memo_get(sid).is_none(), "清空后不该记得任何东西");
-
-        // ⑴ 第一次:选定并记住
-        super::tier_memo_set(sid, &super::CHUNK_TIERS[1]);
-        assert_eq!(
-            super::tier_memo_get(sid).map(|t| t.x_max),
-            Some(super::CHUNK_TIERS[1].x_max),
-            "同一个 session 必须拿回同一档"
-        );
-
-        // ⑵ 换了 session ⇒ 不许串用(不同模型/不同设备是不同的 ticket)
-        assert!(
-            super::tier_memo_get("test-session-B").is_none(),
-            "别的 session 不许命中这条记忆"
-        );
-
-        // ⑶ session 没了 ⇒ 记忆必须跟着没
-        super::tier_memo_clear();
-        assert!(
-            super::tier_memo_get(sid).is_none(),
-            "session 被驱逐之后还记着旧 tier,就会拿一张早就退掉的票去下结论"
-        );
-
-        // ⑷ 安全阀存在(出厂开;=0 关)
-        assert!(super::tier_memo_enabled(), "出厂应当是开的");
-    }
-
-    /// S165 §100 —— **一首歌只选一次 chunk tier**。
-    ///
-    /// 这条判据挡的是一整天被毁掉的 A/B:donor 死区自递归调用 `run_pipeline`,
-    /// 从前每递归一次就重选一次 tier(实测一条臂里 61 次)。而 WDDM 把显存算进 commit、
-    /// 一次渲染占掉 7 GB,于是后面几十次全看见"内存紧"⇒ 降 tier ⇒ 换新输入 shape
-    /// ⇒ 再付一张 1.7-3.4 GB 的 DirectML first-shape ticket ⇒ 更紧 ⇒ 再降。
-    /// 实测后果:tier 32s 的臂坏帧率 6.2-6.4%,tier 19s 的 13.0-13.6% —— **翻倍**。
-    ///
-    /// ⚠ 第三段(锁必须还回去)不是形式主义:锁不释放的话,**下一首歌会沿用上一首的 tier**,
-    /// 那等于把这个 bug 换了个方向再犯一次。
+    /// Recursive donor renders must use the same chunk profile as their outer render.
     #[test]
     fn one_song_picks_its_chunk_tier_exactly_once() {
         use std::cell::Cell;
@@ -2310,7 +2123,7 @@ mod tests {
             }
             assert_eq!(calls.get(), 1, "整首歌自始至终只许选一次");
         }
-        // ⑶ 整首歌渲完 ⇒ 锁必须还回去,下一首重新按当时的内存选
+        // ⑶ 整首歌渲完 ⇒ 锁必须还回去,下一首重新选
         let big = || {
             calls.set(calls.get() + 1);
             &super::CHUNK_TIERS[0]

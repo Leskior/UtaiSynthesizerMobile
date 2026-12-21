@@ -18,6 +18,28 @@ dist/
 /scripts/android/rvc-training/*.npz
 /scripts/android/desktop-baseline/
 
+# Internal development notes and archived device evidence; keep out of public Git.
+/docs/internal/
+/docs/private/
+/docs/local/
+/docs/*DEVLOG*.md
+/docs/*HANDOFF*.md
+/docs/ANDROID_ARM64_RUNTIME_VERIFICATION.md
+/docs/ANDROID_DESKTOP_CONTROL.md
+/docs/ANDROID_DEVICE_REGRESSION_2026-11-02.md
+/docs/ANDROID_EXTERNAL_LINKS_2026-12-01.md
+/docs/ANDROID_ICON_AND_UPDATE_2026-11-03.md
+/docs/ANDROID_MYAPP_ADB.md
+/docs/ANDROID_PERFORMANCE_2026-11-03.md
+/docs/ANDROID_PHONE_PERFORMANCE_2026-11-03.md
+/docs/ANDROID_RANGE_COST_2026-11-05.md
+/docs/ANDROID_RVC_180S_RENDER_RECOVERY_2026-12-14.md
+/docs/ANDROID_RVC_APP_ACCELERATION_2026-12-14.md
+/docs/ANDROID_RVC_PHONE_BENCHMARK_2026-12-14.md
+/docs/ANDROID_RVC_SPEED_RESEARCH_2026-12-01.md
+/docs/ANDROID_TOUCH_AUDIT_2026-11-03.md
+/docs/RESEARCH_MAME_SINGER_2026-11-03.md
+
 # Android release signing material must never enter source control.
 *.p12
 *.jks
@@ -152,5 +174,5 @@ bin/
 # In dev the app dir IS the repo (same reason logging.rs keeps dev logs out of the tree).
 /training-projects.json
 
-# Claude Code:worktrees 是本地状态,settings.json 与 scripts/memory_hook*.* 要进版本库
+# Local editor worktrees
 .claude/worktrees/

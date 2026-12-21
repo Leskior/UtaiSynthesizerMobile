@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { NodeShell } from "./NodeShell";
 import { useNodeParams } from "./useNodeParams";
 import { ParamSlider, formatRatio } from "./ParamSlider";
-import { VoiceModelPicker, SpeakerSelect, SpeakerBlend, useVoiceModelSelection, GpuExtractRow, VocoderSelect, VOICE_STRINGS } from "./VoiceModelPicker";
+import { VoiceModelPicker, SpeakerSelect, SpeakerBlend, useVoiceModelSelection, VocoderSelect, VOICE_STRINGS } from "./VoiceModelPicker";
 import { SOVITS_DEFAULTS, DIFFUSION_METHODS, type SpkMixEntry } from "../../../lib/workflow/voiceDefaults";
 import { voiceHasDiffusion, voiceHasAutoF0, voiceHasRangeRecord, voiceHasSpkMix, governingSpeakerId } from "../../../store/voice-models";
 import type { VoiceModelEntry } from "../../../store/voice-models";
@@ -45,7 +45,6 @@ export function SoVitsNode(props: NodeProps) {
   const nsfEnhance = (params.nsf_enhance as boolean) ?? SOVITS_DEFAULTS.nsf_enhance;
   const enhancerAdaptiveKey = (params.enhancer_adaptive_key as number) ?? SOVITS_DEFAULTS.enhancer_adaptive_key;
   const autoF0 = (params.auto_f0 as boolean) ?? SOVITS_DEFAULTS.auto_f0;
-  const gpuExtract = (params.gpu_extract as boolean) ?? SOVITS_DEFAULTS.gpu_extract;
   const rangeExtend = (params.range_extend as boolean) ?? SOVITS_DEFAULTS.range_extend;
   const rangeFormantFollow = (params.range_formant_follow as number) ?? SOVITS_DEFAULTS.range_formant_follow;
   const vocoderName = (params.vocoder_name as string | null) ?? SOVITS_DEFAULTS.vocoder_name;
@@ -262,8 +261,6 @@ export function SoVitsNode(props: NodeProps) {
               onChange={(v) => updateParams({ range_formant_follow: v })}
             />
             )}
-            <GpuExtractRow value={gpuExtract} lang={lang}
-              onChange={(v) => updateParams({ gpu_extract: v })} />
           </div>
         )}
       </div>

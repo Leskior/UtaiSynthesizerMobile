@@ -7,15 +7,8 @@ fn main() {
         .expect("App version must be upstream major.minor.patch+android.revision");
     println!("cargo:rustc-env=UTAI_APP_VERSION={display}");
     println!("cargo:rerun-if-changed=src/version_format.rs");
-    embed_utai_train();
     embed_dictionaries();
     tauri_build::build()
-}
-
-/// Android does not ship or restore the upstream Python trainer. Keep the internal table empty.
-fn embed_utai_train() {
-    let dst = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("utai_train_embed.rs");
-    std::fs::write(dst, "pub static UTAI_TRAIN_FILES: &[(&str, &[u8])] = &[];\n").unwrap();
 }
 
 /// [utai-android-dicts] Embed the stage1 G2P dictionaries (`data/dictionaries/*.tsv`) into the

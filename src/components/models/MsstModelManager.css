@@ -425,8 +425,6 @@
 }
 
 .rm-top-tabs {
-  display: flex;
-  align-items: center;
   gap: 2px;
   padding: var(--space-sm) var(--space-lg);
   border-bottom: 1px solid var(--border-subtle);
@@ -444,12 +442,6 @@
 .rm-top-tabs button:hover {
   color: var(--text-primary);
   border-color: var(--border-default);
-}
-
-.rm-top-tabs button.active {
-  color: var(--accent-secondary);
-  border-color: var(--accent-secondary-dim, var(--accent-secondary));
-  background: rgba(255, 184, 108, 0.05);
 }
 
 .rm-voice-placeholder {

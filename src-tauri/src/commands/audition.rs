@@ -211,13 +211,6 @@ fn progress_emitter(
     }
 }
 
-fn ensure_trainable_idle(state: &AppState) -> Result<(), String> {
-    if state.training.is_active() {
-        return Err("AUDITION_TRAINING_ACTIVE".into());
-    }
-    Ok(())
-}
-
 /// 审查修复 S41-INT-3: auditions and DAW voice renders both start by evicting
 /// every foreign GPU session — running them concurrently is a VRAM tug-of-war
 /// and the global cancel_voice would cross-kill. Mutual friendly rejection.
@@ -474,7 +467,6 @@ pub async fn render_audition_voice(
     // guard FIRST, state checks after — holding the flag through the checks
     // closes the audition↔start_training check-then-act window (S41-INT-4)
     let guard = FlightGuard::acquire(AUDITION_BUSY_MSG)?;
-    ensure_trainable_idle(&app)?;
     ensure_no_voice_render()?;
     let stem = ckpt_stem(&ckpt_path)?;
     check_in_training_root(&workspace, &app)?;
@@ -521,7 +513,7 @@ pub async fn render_audition_voice(
         let run_epoch = app.inference.begin_voice_run();
         app.inference
             .engine
-            .release_gpu_sessions_except(&[onnx.clone()]);
+            .release_working_sessions_except(&[onnx.clone()]);
         let sid = app
             .inference
             .engine
@@ -531,7 +523,7 @@ pub async fn render_audition_voice(
         let audio_buf = crate::audio::load_audio(&src).map_err(|e| e.to_string())?;
         let rmvpe_sid = app
             .inference
-            .ensure_aux_loaded_on(&aux_path(&app, AUX_RMVPE, "RMVPE model")?, false)
+            .ensure_aux_loaded(&aux_path(&app, AUX_RMVPE, "RMVPE model")?)
             .map_err(|e| e.to_string())?;
         let mel = app
             .inference
@@ -551,7 +543,7 @@ pub async fn render_audition_voice(
                 }
                 let cv_sid = app
                     .inference
-                    .ensure_aux_loaded_on(&contentvec_for_dim(&app, dim)?, false)
+                    .ensure_aux_loaded(&contentvec_for_dim(&app, dim)?)
                     .map_err(|e| e.to_string())?;
                 // ①c: a genuine multi-speaker RVC candidate exports "spk_mix" (no "sid") — the
                 // audition recipe has no blend UI so this falls to a one-hot on speaker 0.
@@ -582,7 +574,7 @@ pub async fn render_audition_voice(
                 };
                 let options = RvcOptions {
                     index_ratio: 0.0,
-                    gpu_extract: false,
+
                     speaker_id,
                     ..Default::default()
                 };
@@ -597,7 +589,7 @@ pub async fn render_audition_voice(
                 }
                 let cv_sid = app
                     .inference
-                    .ensure_aux_loaded_on(&contentvec_for_dim(&app, dim)?, false)
+                    .ensure_aux_loaded(&contentvec_for_dim(&app, dim)?)
                     .map_err(|e| e.to_string())?;
                 let has_input = |name: &str| {
                     config
@@ -642,7 +634,7 @@ pub async fn render_audition_voice(
                 };
                 let options = SovitsOptions {
                     cluster_ratio: 0.0,
-                    gpu_extract: false,
+
                     speaker_id,
                     ..Default::default()
                 };
@@ -673,7 +665,6 @@ pub async fn render_audition_vocoder(
 ) -> Result<String, String> {
     let app = state.inner().clone();
     let guard = FlightGuard::acquire(AUDITION_BUSY_MSG)?;
-    ensure_trainable_idle(&app)?;
     ensure_no_voice_render()?;
     let stem = match &ckpt_path {
         Some(p) => ckpt_stem(p)?,
@@ -765,7 +756,7 @@ pub async fn render_audition_vocoder(
         let run_epoch = app.inference.begin_voice_run();
         app.inference
             .engine
-            .release_gpu_sessions_except(&[voc_onnx.clone()]);
+            .release_working_sessions_except(&[voc_onnx.clone()]);
         let voc_sid = app
             .inference
             .engine
@@ -773,7 +764,7 @@ pub async fn render_audition_vocoder(
             .map_err(|e| e.to_string())?;
         let rmvpe_sid = app
             .inference
-            .ensure_aux_loaded_on(&aux_path(&app, AUX_RMVPE, "RMVPE model")?, false)
+            .ensure_aux_loaded(&aux_path(&app, AUX_RMVPE, "RMVPE model")?)
             .map_err(|e| e.to_string())?;
         let rmvpe_mel = app
             .inference
@@ -840,7 +831,6 @@ pub async fn render_audition_diffusion(
 ) -> Result<String, String> {
     let app = state.inner().clone();
     let guard = FlightGuard::acquire(AUDITION_BUSY_MSG)?;
-    ensure_trainable_idle(&app)?;
     ensure_no_voice_render()?;
     let stem = ckpt_stem(&ckpt_path)?;
     check_in_training_root(&workspace, &app)?;
@@ -924,7 +914,7 @@ pub async fn render_audition_diffusion(
             if let (Some(parent), Some(hstem)) = (host_path.parent(), host_path.file_stem()) {
                 keep.push(parent.join(format!("{}.f0.onnx", hstem.to_string_lossy())));
             }
-            app.inference.engine.release_gpu_sessions_except(&keep);
+            app.inference.engine.release_working_sessions_except(&keep);
         }
         app.inference
             .load_voice(
@@ -941,7 +931,7 @@ pub async fn render_audition_diffusion(
             k_step,
             diffusion_speedup: speedup,
             cluster_ratio: 0.0,
-            gpu_extract: false,
+
             ..Default::default()
         };
         // resolve AFTER load_voice (S36 rule — see run_sovits); the override
@@ -957,11 +947,11 @@ pub async fn render_audition_diffusion(
 
         let cv_sid = app
             .inference
-            .ensure_aux_loaded_on(&contentvec_for_dim(&app, dim)?, false)
+            .ensure_aux_loaded(&contentvec_for_dim(&app, dim)?)
             .map_err(|e| e.to_string())?;
         let rmvpe_sid = app
             .inference
-            .ensure_aux_loaded_on(&aux_path(&app, AUX_RMVPE, "RMVPE model")?, false)
+            .ensure_aux_loaded(&aux_path(&app, AUX_RMVPE, "RMVPE model")?)
             .map_err(|e| e.to_string())?;
         let mel = app
             .inference
@@ -1049,7 +1039,6 @@ pub async fn render_model_audition(
 ) -> Result<String, String> {
     let app = state.inner().clone();
     let guard = FlightGuard::acquire(AUDITION_BUSY_MSG)?;
-    ensure_trainable_idle(&app)?;
     ensure_no_voice_render()?;
     let backend = match model_type.as_str() {
         "rvc" => VoiceBackendType::Rvc,
@@ -1103,7 +1092,7 @@ pub async fn render_model_audition(
                 let mut keep = vec![entry.path.clone()];
                 keep.push(dir.join(format!("{}.f0.onnx", stem)));
                 keep.push(dir.join(format!("{}.diffusion", stem)));
-                app.inference.engine.release_gpu_sessions_except(&keep);
+                app.inference.engine.release_working_sessions_except(&keep);
             }
             // bare recipe → no index asset loaded (mirrors render_audition_voice)
             app.inference
@@ -1112,11 +1101,11 @@ pub async fn render_model_audition(
             let dim = entry.config.resolved_features_dim()?;
             let cv_sid = app
                 .inference
-                .ensure_aux_loaded_on(&contentvec_for_dim(&app, dim)?, false)
+                .ensure_aux_loaded(&contentvec_for_dim(&app, dim)?)
                 .map_err(|e| e.to_string())?;
             let rmvpe_sid = app
                 .inference
-                .ensure_aux_loaded_on(&aux_path(&app, AUX_RMVPE, "RMVPE model")?, false)
+                .ensure_aux_loaded(&aux_path(&app, AUX_RMVPE, "RMVPE model")?)
                 .map_err(|e| e.to_string())?;
             let mel = app
                 .inference
@@ -1148,7 +1137,7 @@ pub async fn render_model_audition(
                     let options = RvcOptions {
                         index_ratio: 0.0,
                         speaker_id: Some(spk),
-                        gpu_extract: false,
+
                         ..Default::default()
                     };
                     let model = rvc::RvcModel {
@@ -1175,7 +1164,7 @@ pub async fn render_model_audition(
                     let options = SovitsOptions {
                         cluster_ratio: 0.0,
                         speaker_id: Some(spk),
-                        gpu_extract: false,
+
                         ..Default::default()
                     };
                     let model = sovits::SovitsModel {
@@ -1236,7 +1225,6 @@ pub async fn render_candidate_scale(
 ) -> Result<crate::inference::RenderedAudio, String> {
     let app = state.inner().clone();
     let guard = FlightGuard::acquire(AUDITION_BUSY_MSG)?;
-    ensure_trainable_idle(&app)?;
     ensure_no_voice_render()?;
     if score.is_empty() {
         return Err("RANGE_EMPTY_SCORE".to_string());
@@ -1260,7 +1248,7 @@ pub async fn render_candidate_scale(
 
         emit_phase(&apph, &candidate_id, "rendering");
         let run_epoch = app.inference.begin_voice_run();
-        app.inference.engine.release_gpu_sessions_except(&[onnx.clone()]);
+        app.inference.engine.release_working_sessions_except(&[onnx.clone()]);
         let sid = app
             .inference
             .engine
@@ -1276,15 +1264,15 @@ pub async fn render_candidate_scale(
         }
         let s2cv_sid = app
             .inference
-            .ensure_aux_loaded_on(&crate::commands::inference::score2cv_for_dim(&app, dim)?, true)
+            .ensure_voice_aux_loaded(&crate::commands::inference::score2cv_for_dim(&app, dim)?)
             .map_err(|e| e.to_string())?;
         let cv_sid = app
             .inference
-            .ensure_aux_loaded_on(&contentvec_for_dim(&app, dim)?, false)
+            .ensure_aux_loaded(&contentvec_for_dim(&app, dim)?)
             .map_err(|e| e.to_string())?;
         let rmvpe_sid = app
             .inference
-            .ensure_aux_loaded_on(&aux_path(&app, AUX_RMVPE, "RMVPE model")?, false)
+            .ensure_aux_loaded(&aux_path(&app, AUX_RMVPE, "RMVPE model")?)
             .map_err(|e| e.to_string())?;
         let mel = app
             .inference
@@ -1325,7 +1313,7 @@ pub async fn render_candidate_scale(
 
         let result = match backend.as_str() {
             "rvc" => {
-                let options = RvcOptions { index_ratio: 0.0, gpu_extract: false, ..Default::default() };
+                let options = RvcOptions { index_ratio: 0.0, ..Default::default() };
                 let model = crate::inference::rvc::RvcModel {
                     engine: &app.inference.engine,
                     voice_session: &sid,
@@ -1355,7 +1343,7 @@ pub async fn render_candidate_scale(
                 }
                 let vol_embedding =
                     has_input("vol").unwrap_or_else(|| config.vol_embedding.unwrap_or(false));
-                let options = SovitsOptions { cluster_ratio: 0.0, gpu_extract: false, ..Default::default() };
+                let options = SovitsOptions { cluster_ratio: 0.0, ..Default::default() };
                 let model = crate::inference::sovits::SovitsModel {
                     engine: &app.inference.engine,
                     voice_session: &sid,

@@ -73,10 +73,8 @@ const UNMAPPED_SNAPSHOT_S126 = [
   "VOCAL_PHONE_MISSING",
   "VOCAL_UNKNOWN_PHONE", // ↑ `vocalRenderErrorMessage` 带载荷自行处理
   // ── 未判定 —— 留在快照里【不代表】它们没问题,每条都欠一次判定 ────────────────
-  "AMD_SERIALIZE_KERNEL",
   "BREATH",
   "CONTROL",
-  "CUDA_LAUNCH_BLOCKING",
   "GAME_DELETE_FAILED",
   "GAME_DL_BUSY",
   "GAME_DL_EXTRACT",
@@ -109,7 +107,6 @@ const UNMAPPED_SNAPSHOT_S126 = [
   "TEMPO_LOAD_FAILED",
   "TEMPO_NO_BEAT",
   "TEMPO_TOO_SHORT",
-  "UTAI_DIAGNOSTICS",
 ].sort();
 
 function rsFiles(fs: NodeFs, dir: string): string[] {
@@ -140,7 +137,7 @@ describe("Rust 的 CODE 必须能被本地化", () => {
     const found = await scanRustCodes();
     expect(found.size).toBeGreaterThan(300);
     expect(found.has("RUN_AMBIGUOUS")).toBe(true); // format!("CODE: …")
-    expect(found.has("TRAINING_WIPE_NOT_CONFIRMED")).toBe(true); // "CODE".into()
+    expect(found.has("RVC_MOBILE_PROFILE_UNSUPPORTED")).toBe(true); // "CODE".into()
     expect(found.has("CONVERT_BUSY")).toBe(true); // Err("CODE".into())
   });
 

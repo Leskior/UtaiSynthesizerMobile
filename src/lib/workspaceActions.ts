@@ -22,8 +22,8 @@ export function addVocalToWorkspace() {
   } finally { history.commitTransaction(); }
   useAppStore.getState().setActiveTrack(track.id);
   useAppStore.getState().selectSegment(track.id, id);
-  useAppStore.getState().openVocalEditor(id);
-  useWorkspaceStore.getState().setView("editor");
+  useAppStore.getState().setActivePane("timeline");
+  useWorkspaceStore.getState().setView("arrange");
 }
 
 export async function importWorkspaceAudio() {
@@ -42,5 +42,4 @@ export function openSegmentEditor(trackId: string, segmentId: string) {
   app.selectSegment(trackId, segmentId);
   if (segment.content.type === "notes") app.openVocalEditor(segmentId);
   else app.openWorkflow(segmentId);
-  useWorkspaceStore.getState().setView("editor");
 }

@@ -172,7 +172,7 @@ def export_diffusion_assets(input_path, outdir, config_path=None, out_dims=128):
     sidecar = {k: meta[k] for k in SIDECAR_KEYS}
     sidecar["files"] = {"encoder": "encoder.onnx", "denoiser": "denoiser.onnx"}
     # ★S119 §F9 — WHICH vocoder this diffusion model was trained against, carried out of the
-    # training config (`vocoder.utai_identity`, written by utai_train/sovits/diff_pipeline.py).
+    # training config (`vocoder.utai_identity` in supported legacy Utai exports).
     #
     # Outside SIDECAR_KEYS on purpose, exactly like `files`: §2.3 is the RUNTIME contract (the
     # facts the sampler cannot guess) and this is provenance. Absent for every model that was not
