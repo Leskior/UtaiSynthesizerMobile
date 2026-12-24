@@ -35,6 +35,21 @@ MDX_NET_REGISTRY = {
         "compensate": 1.065, "primary_stem": "Instrumental",
         "stem_names": ["instrumental"], "residual_name": "vocals",
     },
+    "0f2a6bc5b49d87d64728ee40e23bceb1": {
+        "name": "UVR-MDX-NET-Inst_HQ_4", "n_fft": 5120, "dim_f": 2560, "dim_t": 256,
+        "compensate": 1.019, "primary_stem": "Instrumental",
+        "stem_names": ["instrumental"], "residual_name": "vocals",
+    },
+    "cd5b2989ad863f116c855db1dfe24e39": {
+        "name": "Reverb_HQ_By_FoxJoy", "n_fft": 6144, "dim_f": 3072, "dim_t": 512,
+        "compensate": 1.035, "primary_stem": "Reverb",
+        "stem_names": ["reverb"], "residual_name": "no reverb",
+    },
+    "b02be2d198d4968a121030cf8950b492": {
+        "name": "UVR-MDX-NET_Crowd_HQ_1", "n_fft": 5120, "dim_f": 2560, "dim_t": 256,
+        "compensate": 1.02, "primary_stem": "No Crowd",
+        "stem_names": ["no crowd"], "residual_name": "crowd",
+    },
 }
 
 

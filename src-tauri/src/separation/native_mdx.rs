@@ -1,18 +1,22 @@
-//! Metadata preparation for the two already-ONNX UVR MDX-Net catalog models.
+//! Metadata preparation for known, already-ONNX UVR MDX-Net models.
 //! Registry and tail fingerprint contract: converter/architectures/mdx_net.py.
 //! This does not convert PyTorch weights or replace ORT graph validation at load time.
 use std::{io::{Read, Seek, SeekFrom, Write}, path::Path};
 
 fn configuration(hash: &str) -> Option<serde_json::Value> {
-    let (fft, gain, primary, residual) = match hash {
-        "2f5501189a2f6db6349916fabe8c90de" => (6144, 1.035, "vocals", "instrumental"),
-        "1d64a6d2c30f709b8c9b4ce1366d96ee" => (5120, 1.065, "instrumental", "vocals"),
+    const HOP: usize = 1024;
+    let (fft, dim_f, dim_t, gain, primary, residual) = match hash {
+        "2f5501189a2f6db6349916fabe8c90de" => (6144, 2048, 256, 1.035, "vocals", "instrumental"),
+        "1d64a6d2c30f709b8c9b4ce1366d96ee" => (5120, 2048, 256, 1.065, "instrumental", "vocals"),
+        "0f2a6bc5b49d87d64728ee40e23bceb1" => (5120, 2560, 256, 1.019, "instrumental", "vocals"),
+        "cd5b2989ad863f116c855db1dfe24e39" => (6144, 3072, 512, 1.035, "reverb", "no reverb"),
+        "b02be2d198d4968a121030cf8950b492" => (5120, 2560, 256, 1.02, "no crowd", "crowd"),
         _ => return None,
     };
     Some(serde_json::json!({
         "type": "mdx_net", "sample_rate": 44100, "stereo": true, "num_stems": 1,
-        "n_fft": fft, "hop_length": 1024, "win_length": fft, "dim_f": 2048,
-        "dim_t": 256, "chunk_size": 1024 * 255, "num_overlap": 2, "batch_size": 1,
+        "n_fft": fft, "hop_length": HOP, "win_length": fft, "dim_f": dim_f,
+        "dim_t": dim_t, "chunk_size": HOP * (dim_t - 1), "num_overlap": 2, "batch_size": 1,
         "compensate": gain, "stem_names": [primary], "residual_name": residual,
     }))
 }
@@ -53,12 +57,19 @@ mod tests {
     fn registry_matches_upstream_including_opposite_primary_stems() {
         // Parse the reference as data, without importing Python or its ML dependencies.
         let reference = include_str!("../../../converter/architectures/mdx_net.py");
-        for hash in ["2f5501189a2f6db6349916fabe8c90de", "1d64a6d2c30f709b8c9b4ce1366d96ee"] {
+        for hash in [
+            "2f5501189a2f6db6349916fabe8c90de",
+            "1d64a6d2c30f709b8c9b4ce1366d96ee",
+            "0f2a6bc5b49d87d64728ee40e23bceb1",
+            "cd5b2989ad863f116c855db1dfe24e39",
+            "b02be2d198d4968a121030cf8950b492",
+        ] {
             let config = configuration(hash).unwrap();
             let block = reference.split(hash).nth(1).unwrap().split('}').next().unwrap();
-            for key in ["n_fft", "compensate"] {
+            for key in ["n_fft", "dim_f", "dim_t", "compensate"] {
                 assert!(block.contains(&format!("\"{key}\": {}", config[key])));
             }
+            assert_eq!(config["chunk_size"], 1024 * (config["dim_t"].as_u64().unwrap() - 1));
             for key in ["stem_names", "residual_name"] {
                 let value = if key == "stem_names" { &config[key][0] } else { &config[key] };
                 assert!(block.contains(&format!("\"{key}\": {}{}", if key == "stem_names" { "[" } else { "" }, value)));
