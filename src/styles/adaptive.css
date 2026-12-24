@@ -217,7 +217,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-primary)
 .app-shell[data-layout=phone] .vocal-inspector { display: none; position: absolute; top: 0; right: 0; bottom: 0; width: min(320px,calc(100% - 24px)); background: var(--bg-surface); z-index: 30; border-left: 1px solid var(--border-strong); box-shadow: var(--shadow-lg); }
 .app-shell[data-layout=phone] .vocal-inspector.is-open { display: flex; }
 .app-shell[data-layout=phone] .vocal-inspector { flex-direction: column; }
-.app-shell[data-layout=phone] .vocal-maximize { display: none; }
 .app-shell[data-layout=phone] .vocal-inspector .vocal-sidebar { flex: 1; min-width: 0; }
 .app-shell[data-layout=phone] .vocal-inspector-shade { display: block; position: absolute; inset: 0; z-index: 29; background: rgba(5,8,17,.65); }
 .app-shell[data-layout=phone] .vocal-inspector .vocal-sidebar :is(input,select,button) { min-height: 36px; }

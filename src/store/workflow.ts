@@ -13,6 +13,7 @@ export interface ExecutionState {
    *  chain up to the target). The reconciler's pending placeholders key on membership — a lane whose
    *  feeder is not in the running snapshot will never be fed by it, so it must not show "loading". */
   participants?: string[];
+  vocalSourceKey?: string;
 }
 
 /** A segment's portable render state (S61 copy/paste): the output CACHE always, node badges +
@@ -42,6 +43,7 @@ interface WorkflowStore {
 
   registerSingleNodeRunner: (fn: ((nodeId: string) => void) | null) => void;
   startExecution: (segmentId: string, participants: string[]) => void;
+  setVocalSourceKey: (segmentId: string, key: string) => void;
   updateProgress: (segmentId: string, nodeId: string, progress: number) => void;
   completeExecution: (segmentId: string) => void;
   failExecution: (segmentId: string, error: string) => void;
@@ -64,7 +66,7 @@ interface WorkflowStore {
   /** Warm the runtime render CACHE + mark nodes "completed" for a segment IN ONE update, reconstructed
    *  from its PERSISTED processedOutputs after a project load/autoload (see engine.rehydrateRenderState).
    *  No-op if the cache is already warm (a live / just-run session), so it never clobbers real run state. */
-  hydrateRenderState: (segmentId: string, nodeOutputs: Record<string, string[]>, completedNodeIds: string[]) => void;
+  hydrateRenderState: (segmentId: string, nodeOutputs: Record<string, string[]>, completedNodeIds: string[], vocalSourceKey?: string) => void;
   setNodeOutputs: (segmentId: string, nodeId: string, paths: string[]) => void;
   /** Drop the runtime output cache for a whole segment (nodeId omitted) or ONE node. Called at the start of
    *  a (re-)run so the live reconciler can't re-deposit a stale path a run is about to overwrite in place. */
@@ -97,12 +99,15 @@ export const useWorkflowStore = create<WorkflowStore>(withActionLog("workflow", 
       },
     })),
 
+  setVocalSourceKey: (segmentId, key) => set((s) => ({
+    executions: { ...s.executions, [segmentId]: { ...s.executions[segmentId]!, vocalSourceKey: key } },
+  })),
+
   updateProgress: (segmentId, nodeId, progress) =>
     set((s) => ({
       executions: {
         ...s.executions,
-        // Preserve the dispatch snapshot — progress ticks rebuild the entry wholesale.
-        [segmentId]: { status: "running", currentNodeId: nodeId, progress, participants: s.executions[segmentId]?.participants },
+        [segmentId]: { ...s.executions[segmentId], status: "running", currentNodeId: nodeId, progress },
       },
     })),
 
@@ -110,7 +115,7 @@ export const useWorkflowStore = create<WorkflowStore>(withActionLog("workflow", 
     set((s) => ({
       executions: {
         ...s.executions,
-        [segmentId]: { status: "completed" },
+        [segmentId]: { status: "completed", vocalSourceKey: s.executions[segmentId]?.vocalSourceKey },
       },
     })),
 
@@ -118,7 +123,7 @@ export const useWorkflowStore = create<WorkflowStore>(withActionLog("workflow", 
     set((s) => ({
       executions: {
         ...s.executions,
-        [segmentId]: { status: "error", error },
+        [segmentId]: { status: "error", error, vocalSourceKey: s.executions[segmentId]?.vocalSourceKey },
       },
     })),
 
@@ -187,7 +192,7 @@ export const useWorkflowStore = create<WorkflowStore>(withActionLog("workflow", 
       executions: snap.execution ? { ...s.executions, [segmentId]: { ...snap.execution } } : s.executions,
     })),
 
-  hydrateRenderState: (segmentId, nodeOutputs, completedNodeIds) =>
+  hydrateRenderState: (segmentId, nodeOutputs, completedNodeIds, vocalSourceKey) =>
     set((s) => {
       const warm = s.nodeOutputs[segmentId];
       if (warm && Object.keys(warm).length > 0) return {}; // already warm — don't clobber a live run
@@ -196,6 +201,7 @@ export const useWorkflowStore = create<WorkflowStore>(withActionLog("workflow", 
       return {
         nodeOutputs: { ...s.nodeOutputs, [segmentId]: nodeOutputs },
         nodeStatuses: { ...s.nodeStatuses, [segmentId]: statuses },
+        ...(vocalSourceKey ? { executions: { ...s.executions, [segmentId]: { ...s.executions[segmentId], status: "completed" as const, vocalSourceKey } } } : {}),
       };
     }),
 

@@ -25,7 +25,7 @@ import {
   recordDetachLineage,
   ticksToMs,
 } from "../lib/audio/laneOps";
-import { MAX_DOWNBEAT } from "../lib/constants";
+import { MAX_DOWNBEAT, VOCAL_LANE_ID } from "../lib/constants";
 import { useWorkflowStore } from "./workflow";
 import { useAudioStore } from "./audio";
 
@@ -431,11 +431,11 @@ export const useProjectStore = create<ProjectState>(withActionLog("project", (se
           // Both sigs live on the OVERLAY (never undoable) so they can't desync — an undo-of-split leaves the
           // whole-stem renderedSig matching the restored full content (clean), and any real drift fails BOTH.
           const leftMs = ticksToMs(leftDuration, s.tempo);
-          const settled = (seg.processedOutputs ?? []).filter((o) => !o.loading);
+          const settled = (seg.processedOutputs ?? []).filter((o) => !o.loading && o.laneId === VOCAL_LANE_ID);
           const leftOuts = settled.map((o) => ({ ...o }));
           const rightOuts = settled.map((o) => ({ ...o, offsetMs: (o.offsetMs ?? 0) + leftMs }));
           const leftSeg: Segment = { ...seg, durationTicks: leftDuration, content: leftContent, processedOutputs: leftOuts.length ? leftOuts : undefined };
-          const rightSeg: Segment = { id: newId, startTick: splitAt, durationTicks: rightDuration, content: rightContent, ...(rightOuts.length ? { processedOutputs: rightOuts } : {}) };
+          const rightSeg: Segment = { id: newId, startTick: splitAt, durationTicks: rightDuration, content: rightContent, ...(seg.workflow ? { workflow: seg.workflow } : {}), ...(rightOuts.length ? { processedOutputs: rightOuts } : {}) };
           didSplit = true;
           splitNotes = true;
           const newSegments = [...t.segments];

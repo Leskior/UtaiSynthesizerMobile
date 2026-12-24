@@ -3,6 +3,7 @@ import { TRACK_HEADER_HEIGHT, LANE_HEIGHT, LANE_GROUP_BAR_HEIGHT, LOUDNESS_LANE_
 import type { TimeAxis } from "./timeAxis";
 import { laneRowKey, laneGroupName, laneGroupId, laneOpsSig, materializeClips } from "./audio/laneOps";
 import { peaksSignature } from "./waveformCache";
+import { audibleSegmentLanes, visibleSegmentLanes } from "./vocal/workflowLanes";
 
 /** Order a segment's deposited lanes by the position of their producing Output node in the workflow, so
  *  lane ROWS stay in a DETERMINISTIC workflow order instead of the async deposit-COMPLETION order (which
@@ -116,7 +117,7 @@ export function getLanes(track: Track): LaneInfo[] {
   interface RawRow { rowKey: string; label: string; group: string; laneId: string; groupId: string; segIds: Set<string>; detached: boolean }
   const seen = new Map<string, RawRow>();
   for (const seg of track.segments) {
-    for (const out of seg.processedOutputs ?? []) {
+    for (const out of visibleSegmentLanes(seg)) {
       const key = laneRowKey(out);
       let r = seen.get(key);
       if (!r) {
@@ -242,7 +243,7 @@ export function isLaneRowMuted(track: Track, rowKey: string, laneId: string): bo
  *  (non-loading) deposited lane and the track's `playOriginal` bypass is off. Deliberately NOT gated
  *  on `track.expanded` — collapse/expand is pure view state and must never change what you hear. */
 export function segmentPlaysLanes(track: Track, seg: Segment): boolean {
-  return !track.playOriginal && !!seg.processedOutputs?.some((o) => !o.loading);
+  return seg.content.type === "notes" ? audibleSegmentLanes(track, seg).length > 0 : !track.playOriginal && !!seg.processedOutputs?.some((o) => !o.loading);
 }
 
 /** The segment's ready (non-loading) lanes that have waveform peaks — the sum's contributors. */

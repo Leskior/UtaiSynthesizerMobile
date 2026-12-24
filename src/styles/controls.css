@@ -93,11 +93,20 @@
 .studio-control-sheet .sheet-grid-options button { min-height: 44px; }
 
 .app-shell[data-layout=phone] .toolbar.studio-transport {
+  --transport-control-height: 27px;
+  height: 31px;
   min-width: 0;
+  flex: none;
+  padding-block: 1px;
   gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;
 }
+.app-shell[data-layout=phone] .studio-transport :is(.transport-btn, .studio-tools .chrome-icon, .tempo-section) {
+  height: var(--transport-control-height);
+  border-radius: 8px;
+}
+.app-shell[data-layout=phone] .studio-transport .chrome-icon > svg { width: 16px; height: 16px; }
 .app-shell[data-layout=phone] .studio-transport .position-section {
   min-width: 0;
   flex: 1;
@@ -220,7 +229,6 @@
   }
 }
 @media (max-height: 499px) {
-  .app-shell[data-layout=phone] .toolbar.studio-transport { padding-block: 2px; }
   .app-shell[data-layout=phone] .vocal-editor-header.studio-vocal-controls { padding-block: 2px; }
   .app-shell[data-layout=phone] .vocal-tools { gap: 2px; padding-block: 2px; }
   .app-shell[data-layout=phone] .vocal-tools .vocal-tool { height: 42px; }

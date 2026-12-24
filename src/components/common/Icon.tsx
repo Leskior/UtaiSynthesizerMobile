@@ -14,6 +14,8 @@ const paths = {
   redo: "m15 5 5 5-5 5M20 10h-9a6 6 0 0 0-6 6v3",
   plus: "M12 4v16M4 12h16",
   close: "m6 6 12 12M18 6 6 18",
+  maximize: "M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5",
+  restore: "M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4",
   back: "m14 5-7 7 7 7",
   settings: "M4 7h16M4 17h16M9 4v6M15 14v6",
   log: "M5 3h14v18H5zM8 8h8M8 12h8M8 16h5",
@@ -23,6 +25,7 @@ const paths = {
   zoomOut: "m15 15 6 6M6 10h8M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
   audio: "M4 10v4M8 6v12M12 3v18M16 6v12M20 10v4",
   note: "M9 17V5l10-2v12M9 7l10-2M9 17a3 2 0 1 1-6 0 3 2 0 0 1 6 0m10-2a3 2 0 1 1-6 0 3 2 0 0 1 6 0",
+  nodes: "M3 9h5v6H3zM16 3h5v5h-5zM16 16h5v5h-5zM8 12h4m0-6v12m0-12h4m-4 12h4",
   folder: "M3 6h7l2 2h9v12H3z",
   chevron: "m9 5 7 7-7 7",
 } as const;

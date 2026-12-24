@@ -2,7 +2,7 @@
 :root { --swift: cubic-bezier(.2,.8,.2,1); --sheet-curve: cubic-bezier(.22,.88,.22,1); --arrive-time: .26s; --selection-time: .31s; }
 .app-shell { --text-secondary:#a0b1cf; }
 .app-shell[data-layout=phone] { --radius-md: 8px; --radius-lg: 12px; }
-.app-shell[data-navigation=bottom] { --studio-header: 58px; --studio-nav: 66px; }
+.app-shell[data-navigation=bottom] { --studio-header: 58px; --studio-nav: 58px; }
 .app-shell .mobile-brand { padding-bottom: 0; font-size: 20px; letter-spacing: .02em; }
 .app-shell .mobile-brand:has(.brand-version) { padding-bottom: 10px; }
 .mobile-brand .brand-version { bottom: 2px; }
@@ -37,6 +37,7 @@
 .app-shell .workspace-nav { overflow: auto; scrollbar-width:none; }
 .studio-tabs { width:100%; overflow:clip; flex-shrink:0; --selection-inset:3px; --selection-radius:14px; --selection-fill:linear-gradient(120deg,#39c5bb26,#39c5bb10); }
 .app-shell .workspace-nav .studio-tabs button { min-width:0; min-height:0; background:transparent; border:none; padding:3px 0; gap:4px; }
+.app-shell[data-navigation=bottom] .workspace-nav .studio-tabs button { padding-block: 2px; gap: 2px; }
 .app-shell .workspace-nav button.active::after { display:none; }
 .app-shell .workspace-nav button.active { color:var(--accent-primary-bright); }
 @media(max-height:499px) { .studio-tabs { --selection-row:clamp(44px,18dvh - 10px,54px); } }

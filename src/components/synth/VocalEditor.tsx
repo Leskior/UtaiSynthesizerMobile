@@ -134,11 +134,10 @@ interface DragState {
 interface Props {
   segmentId: string;
   style?: React.CSSProperties;
-  maximized: boolean;
-  onToggleMaximized: () => void;
+  onOpenWorkflow: () => void;
 }
 
-export function VocalEditor({ segmentId, style, maximized, onToggleMaximized }: Props) {
+export function VocalEditor({ segmentId, style, onOpenWorkflow }: Props) {
   const { t } = useTranslation();
   const labels = useControlLabels();
   const tracks = useProjectStore((s) => s.tracks);
@@ -2206,8 +2205,8 @@ export function VocalEditor({ segmentId, style, maximized, onToggleMaximized }: 
         <button className="vocal-inspector-toggle" aria-label={t("mobile.voiceParams")} title={t("mobile.voiceParams")} aria-expanded={inspectorOpen} onClick={() => setInspectorOpen(!inspectorOpen)}>
           <Icon name="settings" size={18} /><span>{labels.voice}</span>
         </button>
-        <button className="vocal-icon-btn vocal-note-actions" aria-label={t("mobile.noteActions")} title={t("mobile.noteActions")} aria-haspopup="dialog" onClick={() => setNoteActionsOpen(true)}>
-          <Icon name="note" size={18} /><span>{labels.notes}</span>
+        <button className="vocal-icon-btn vocal-workflow-toggle" aria-label={t("mobile.openNodeGraph")} title={t("mobile.openNodeGraph")} onClick={onOpenWorkflow}>
+          <Icon name="nodes" size={18} /><span>{t("mobile.nodeGraph")}</span>
         </button>
         <button className="vocal-icon-btn mobile-vocal-grid" title={t("mobile.gridSettings")} aria-label={`${t("mobile.gridSettings")} ${gridLabel}`} aria-haspopup="dialog" onClick={() => setGridOptionsOpen(true)}>
           <Icon name="editor" size={17} /><span>{snapNotes ? gridLabel : labels.grid}</span>
@@ -2234,9 +2233,6 @@ export function VocalEditor({ segmentId, style, maximized, onToggleMaximized }: 
             <button key={g.div} className={`snap-toggle vocal-grid-btn${gridDiv === g.div ? " active" : ""}`} onClick={() => setGridDiv(g.div)}>{g.key}</button>
           ))}
         </div>
-        <button className="vocal-icon-btn vocal-maximize" title={maximized ? t("vocalEditor.restore") : t("vocalEditor.maximize")} onClick={onToggleMaximized}>
-          <svg viewBox="0 0 24 24" width="15" height="15"><path fill="currentColor" d={maximized ? "M8 8h8v8H8V8zM4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4z" : "M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM6 14v4h4v2H4v-6h2zm12 0h2v6h-6v-2h4v-4z"} /></svg>
-        </button>
       </div>
       <div className="vocal-editor-body">
         <div className={`vocal-tools${tool === "delete" ? " danger" : ""}`}>

@@ -42,6 +42,25 @@
   gap: var(--space-sm);
 }
 
+.wf-piano-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent-primary);
+  white-space: nowrap;
+}
+
+.wf-vocal-hint {
+  flex: none;
+  padding: 3px 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--bg-panel);
+}
+
+.workflow-editor:has(.wf-piano-toggle) .workflow-title { display: none; }
+.app-shell[data-layout=phone] .workflow-editor:has(.wf-piano-toggle) .wf-error { display: none; }
+
 .wf-run-btn {
   font-size: 11px;
   font-weight: 600;

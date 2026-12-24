@@ -97,6 +97,8 @@ export interface ProcessedOutput {
    *  like the rest of processedOutputs) so it never causes false-dirty / a phantom undo step; it rides the
    *  `.usp` with the bake so a reloaded project doesn't needlessly re-render on first Play. */
   renderedSig?: string;
+  /** Node-graph stem baked from the specified dry vocal revision and clip window. */
+  vocalSourceKey?: string;
   /** ② Vocal bake ONLY: on a notes SPLIT the carried stem is the PARENT's (renderedSig stays the parent's full
    *  sig), but this half only shows a WINDOW of it — `windowSig` = the vocalRenderSig of THIS half's (windowed)
    *  content. isVocalDirty accepts the bake when EITHER renderedSig OR windowSig matches the current content:

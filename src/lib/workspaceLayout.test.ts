@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { SEGMENT_DOCK_DIVIDER, dragSegmentDock, segmentDockHeight, workspaceLayout } from "./workspaceLayout";
+import { SEGMENT_DOCK_DIVIDER, dragSegmentDock, pullFullscreenDock, segmentDockHeight, workspaceLayout } from "./workspaceLayout";
 
 describe("adaptive workspace", () => {
   it.each([[320, 640], [390, 844], [412, 915]])("uses compact controls and bottom navigation on portrait phone %ix%i", (w, h) => {
@@ -58,5 +58,14 @@ describe("editor divider snap", () => {
     expect(dragSegmentDock(16, 8, "bottom")).toEqual({ edge: null, height: 8 });
     expect(dragSegmentDock(16, 0, "top")).toEqual({ edge: "bottom", height: 0 });
     expect(dragSegmentDock(16, 16, "bottom")).toEqual({ edge: "top", height: 16 });
+  });
+
+  it("pulls fullscreen directly to the ordinary ceiling, then continues as a normal drag", () => {
+    expect(pullFullscreenDock(full, 12, 4, null, null)).toBeNull();
+    expect(pullFullscreenDock(full, 12, 26, null, null)).toBeNull();
+    expect(pullFullscreenDock(full, 12, 56, null, null)).toEqual({ releaseY: 56, position: { edge: "top", height: full } });
+    expect(pullFullscreenDock(full, 12, 92, 56, "top")).toEqual({ releaseY: 56, position: { edge: null, height: full - 36 } });
+    expect(pullFullscreenDock(full, 12, 18, 56, null)?.position).toEqual({ edge: "top", height: full });
+    expect(pullFullscreenDock(full, 12, 700, 56, null)?.position).toEqual({ edge: "bottom", height: 0 });
   });
 });

@@ -15,6 +15,10 @@ import { DEFAULT_OUTPUT_GROUP } from "../constants";
 import { MSST_CATALOG, MSST_DEFAULT_PRECISION, type MsstArchitecture } from "../models/msst-catalog";
 import { RVC_DEFAULTS, SOVITS_DEFAULTS, buildVoiceOptions } from "./voiceDefaults";
 import { healVoiceModelPath, healMsstModelPath } from "./modelPathHeal";
+import { currentVocalBake, ensureDictionarySig, isVocalCancelError, preflightVocalModels, renderVocalPart, vocalRenderErrorMessage } from "../vocal/vocalRender";
+import { isDryVocalLane, vocalGraphKey, vocalSourceKey, vocalWorkflowKey } from "../vocal/workflowLanes";
+import { getLoadEpoch } from "../project/projectFile";
+import { ticksToMs } from "../audio/laneOps";
 import i18n from "../../i18n";
 
 interface AudioFileInfo {
@@ -247,6 +251,53 @@ async function ensureRunDir(segmentId: string): Promise<string> {
   return raw.replace(/\\/g, "/");
 }
 
+async function prepareWorkflowInput(segment: Segment, cacheDir: string) {
+  if (segment.content.type === "audioClip") {
+    const source = segment.content.sourcePath;
+    return { path: useAudioStore.getState().audioFiles[source]?.playbackPath || source };
+  }
+  const epoch = getLoadEpoch();
+  const live = () => {
+    const { tracks, tempo } = useProjectStore.getState();
+    const track = tracks.find(t => t.segments.some(s => s.id === segment.id));
+    const seg = track?.segments.find(s => s.id === segment.id);
+    if (getLoadEpoch() !== epoch || !track || !seg || seg.content.type !== "notes" ||
+        useWorkflowStore.getState().isCancelled(segment.id)) throw new Error("Cancelled");
+    return { track, seg, tempo };
+  };
+  await ensureDictionarySig();
+  let { track, seg, tempo } = live();
+  let bake = currentVocalBake(track, seg, tempo);
+  if (!bake) {
+    try {
+      if (seg.content.type !== "notes" || !seg.content.notes.length) throw new Error("VOCAL_EMPTY");
+      if (!track.voiceModel) throw new Error("VOCAL_NO_VOICE");
+      if (!(await preflightVocalModels())) throw new Error("Cancelled");
+      ({ track, seg, tempo } = live());
+      await renderVocalPart(track, seg, tempo, i18n.t("vocalEditor.render.laneLabel"));
+    } catch (error) {
+      if (isVocalCancelError(error) || (error instanceof Error && error.message === "Cancelled")) throw new Error("Cancelled");
+      throw new Error(vocalRenderErrorMessage(error));
+    }
+    ({ track, seg, tempo } = live());
+    bake = currentVocalBake(track, seg, tempo);
+  }
+  const key = vocalSourceKey(seg);
+  if (!bake || !key) throw new Error(i18n.t("workflow.vocalInputChanged"));
+  const path = `${cacheDir}/vocal-input.wav`;
+  await invoke("window_vocal_workflow_audio", {
+    path: bake.audioPath, startMs: bake.offsetMs ?? 0, durationMs: ticksToMs(seg.durationTicks, tempo), outputPath: path,
+  });
+  const assertCurrent = () => {
+    const cur = live();
+    if (!currentVocalBake(cur.track, cur.seg, cur.tempo) || vocalSourceKey(cur.seg) !== key) {
+      throw new Error(i18n.t("workflow.vocalInputChanged"));
+    }
+  };
+  assertCurrent();
+  return { path, key, assertCurrent };
+}
+
 /** Returns the number of lanes that reached Output nodes (0 = nothing landed — the caller
  *  toasts). The actual track deposit is done by the live reconciler / RenderLinkWatcher. */
 export async function executeWorkflow(
@@ -294,17 +345,12 @@ export async function executeWorkflow(
 
     const dataMap = new Map<string, Map<number, string>>();
 
-    if (segment.content.type !== "audioClip") {
-      throw new Error("Workflow execution requires an audioClip segment");
+    const input = await prepareWorkflowInput(segment, cacheDir);
+    dataMap.set(graph.inputNodeId, new Map([[0, input.path]]));
+    if (input.key) {
+      store.setVocalSourceKey(segmentId, JSON.stringify([input.key, vocalGraphKey(workflow)]));
+      store.setNodeOutputs(segmentId, graph.inputNodeId, [input.path]);
     }
-    const inputData = new Map<number, string>();
-    // Separate the SAME audio the original segment PLAYS — the content-addressed cache WAV, whose codec
-    // pre-skip silence was TRIMMED by load_audio_file. Feeding the raw source instead produced an
-    // UN-trimmed stem that played + drew shifted by ~the trim length (a full beat) vs the main track.
-    // Fall back to the raw path if the clip wasn't decoded through the cache yet.
-    const playbackWav = useAudioStore.getState().audioFiles[segment.content.sourcePath]?.playbackPath;
-    inputData.set(0, playbackWav || segment.content.sourcePath);
-    dataMap.set(graph.inputNodeId, inputData);
 
     const totalNodes = graph.sorted.length;
 
@@ -325,6 +371,7 @@ export async function executeWorkflow(
       store.setNodeStatus(segmentId, nodeId, "running");
 
       const outputData = await executeNode(nodeId, nodeType, params, gn, dataMap, cacheDir, segmentId);
+      input.assertCurrent?.();
 
       dataMap.set(nodeId, outputData);
       if (outputData.size > 0) {
@@ -406,6 +453,7 @@ export async function executeSingleNode(
   targetNodeId: string,
 ): Promise<void> {
   const store = useWorkflowStore.getState();
+  const cachedVocalSource = store.executions[segmentId]?.vocalSourceKey;
   // NOTE: we deliberately DON'T clear the target's cache here. The stale-in-place-overwrite hazard is
   // handled AFTER a successful run by handleRunSingleNode (clearBufferCache + removeProcessedOutputsForNode
   // for lanes this node feeds → the reconciler re-decodes fresh); and during the run the old deposit stays
@@ -435,19 +483,14 @@ export async function executeSingleNode(
     // upstream that re-ran as an uncached dependency (previously stale: same path, KEEP branch held it).
     const cacheDir = await ensureRunDir(segmentId);
 
-    if (segment.content.type !== "audioClip") {
-      throw new Error("Workflow execution requires an audioClip segment");
+    const input = await prepareWorkflowInput(segment, cacheDir);
+    const dataMap = new Map([[graph.inputNodeId, new Map([[0, input.path]])]]);
+    if (input.key) {
+      const key = JSON.stringify([input.key, vocalGraphKey(workflow)]);
+      if (cachedVocalSource !== key) store.clearNodeOutputs(segmentId);
+      store.setVocalSourceKey(segmentId, key);
+      store.setNodeOutputs(segmentId, graph.inputNodeId, [input.path]);
     }
-
-    const dataMap = new Map<string, Map<number, string>>();
-    const inputData = new Map<number, string>();
-    // Separate the SAME audio the original segment PLAYS — the content-addressed cache WAV, whose codec
-    // pre-skip silence was TRIMMED by load_audio_file. Feeding the raw source instead produced an
-    // UN-trimmed stem that played + drew shifted by ~the trim length (a full beat) vs the main track.
-    // Fall back to the raw path if the clip wasn't decoded through the cache yet.
-    const playbackWav = useAudioStore.getState().audioFiles[segment.content.sourcePath]?.playbackPath;
-    inputData.set(0, playbackWav || segment.content.sourcePath);
-    dataMap.set(graph.inputNodeId, inputData);
 
     // Only the target's ANCESTOR chain may run. graph.sorted is a WHOLE-graph topological order, so
     // "walk until the target" also visits unrelated parallel branches that happen to sort earlier —
@@ -481,6 +524,7 @@ export async function executeSingleNode(
         nodeId, gn.node.nodeType, gn.node.params as Record<string, unknown>,
         gn, dataMap, cacheDir, segmentId,
       );
+      input.assertCurrent?.();
 
       dataMap.set(nodeId, outputData);
       if (outputData.size > 0) {
@@ -817,6 +861,7 @@ export interface CachedPath {
   group: string;
   audioPath: string;
   outputNodeId: string;
+  vocalSourceKey?: string;
 }
 
 /**
@@ -833,7 +878,11 @@ export function collectCachedPaths(
   const gn = graph.nodes.get(outputNodeId);
   if (!gn) return { paths: [], missing: false };
   const base = ((gn.node.params as Record<string, unknown>).laneLabel as string) ?? DEFAULT_OUTPUT_GROUP;
-  const cache = useWorkflowStore.getState().nodeOutputs[segmentId] ?? {};
+  const store = useWorkflowStore.getState();
+  const live = useProjectStore.getState().tracks.flatMap(t => t.segments).find(s => s.id === segmentId);
+  const sourceKey = live?.content.type === "notes" ? store.executions[segmentId]?.vocalSourceKey : undefined;
+  if (live?.content.type === "notes" && (!sourceKey || sourceKey !== vocalWorkflowKey(live, workflow))) return { paths: [], missing: gn.inEdges.length > 0 };
+  const cache = store.nodeOutputs[segmentId] ?? {};
 
   const paths: CachedPath[] = [];
   let missing = false;
@@ -846,7 +895,7 @@ export function collectCachedPaths(
       missing = true;
       continue;
     }
-    paths.push({ laneId: laneIdFor(outputNodeId, edge), laneLabel: laneLabelFor(graph, base, gn.inEdges.length, edge), group: base, audioPath, outputNodeId });
+    paths.push({ laneId: laneIdFor(outputNodeId, edge), laneLabel: laneLabelFor(graph, base, gn.inEdges.length, edge), group: base, audioPath, outputNodeId, vocalSourceKey: sourceKey });
   }
   return { paths, missing };
 }
@@ -906,7 +955,7 @@ export async function depositFromCache(trackId: string, segmentId: string, workf
     // Orphan cleanup: drop lanes whose producing Output node no longer exists in the current graph.
     const seg = useProjectStore.getState().tracks.find((t) => t.id === trackId)?.segments.find((s) => s.id === segmentId);
     for (const o of seg?.processedOutputs ?? []) {
-      if (o.outputNodeId && !outSet.has(o.outputNodeId)) {
+      if (o.outputNodeId && !isDryVocalLane(o) && !outSet.has(o.outputNodeId)) {
         useProjectStore.getState().removeProcessedOutputsForNode(trackId, segmentId, o.outputNodeId);
         changed = true;
       }
@@ -922,8 +971,8 @@ export async function depositFromCache(trackId: string, segmentId: string, workf
   if (runningNow()) return changed; // a new run owns the placeholders now — never prune them
   const segNow = useProjectStore.getState().tracks.find((t) => t.id === trackId)?.segments.find((s) => s.id === segmentId);
   const outs = segNow?.processedOutputs ?? [];
-  if (outs.some((o) => o.loading)) {
-    useProjectStore.getState().replaceProcessedOutputs(trackId, segmentId, outs.filter((o) => !o.loading));
+  if (outs.some((o) => o.loading && !isDryVocalLane(o))) {
+    useProjectStore.getState().replaceProcessedOutputs(trackId, segmentId, outs.filter((o) => !o.loading || isDryVocalLane(o)));
     changed = true;
   }
   return changed;
@@ -940,6 +989,7 @@ export async function loadCachedOutput(p: CachedPath): Promise<ProcessedOutput> 
     totalDurationMs: info.duration_ms,
     waveformPeaks: info.peaks,
     outputNodeId: p.outputNodeId,
+    ...(p.vocalSourceKey ? { vocalSourceKey: p.vocalSourceKey } : {}),
   };
 }
 
@@ -1067,11 +1117,13 @@ export function planDetachGroup(workflow: Workflow, outputNodeId: string): Detac
  */
 export function rehydrateRenderState(
   segmentId: string,
-  segment: { workflow?: Workflow; processedOutputs?: ProcessedOutput[] },
+  segment: Segment,
 ): void {
   const wf = segment.workflow;
+  const sourceKey = vocalWorkflowKey(segment);
   const outs = (segment.processedOutputs ?? []).filter(
-    (o) => !o.loading && o.outputNodeId && o.audioPath && !o.audioPath.startsWith("__pending"),
+    (o) => !o.loading && !isDryVocalLane(o) && o.outputNodeId && o.audioPath && !o.audioPath.startsWith("__pending") &&
+      (segment.content.type !== "notes" || (sourceKey && o.vocalSourceKey === sourceKey)),
   );
   if (!wf || outs.length === 0) return;
   const store = useWorkflowStore.getState();
@@ -1107,5 +1159,5 @@ export function rehydrateRenderState(
   // still re-run it. This also matches the user's rationale ("we kept the separation RESULT" = the deposited
   // lane = the direct feeder). The common input→separation→output graph still greens the separation node,
   // since it IS the direct feeder. (Excludes the input node too — a real run never sets its status.)
-  store.hydrateRenderState(segmentId, nodeOutputs, [...Object.keys(nodeOutputs), ...outputIds]);
+  store.hydrateRenderState(segmentId, nodeOutputs, [...Object.keys(nodeOutputs), ...outputIds], sourceKey);
 }

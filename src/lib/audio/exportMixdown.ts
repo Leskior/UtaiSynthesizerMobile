@@ -32,6 +32,8 @@ import {
 import { laneGroupId, laneReachesSeam, laneRowKey, laneVisiblePieces, segStretch } from "./laneOps";
 import { ensureStretched } from "./stretchCache";
 import { contentEndTick, isLaneRowMuted, laneControlFor, segmentPlaysLanes } from "../trackLayout";
+import { audibleSegmentLanes } from "../vocal/workflowLanes";
+import { currentVocalBake } from "../vocal/vocalRender";
 
 export interface MixdownResult {
   /** Interleaved stereo float32 (L R L R …), NOT clamped — the true float sum, like the WebAudio graph. */
@@ -103,6 +105,7 @@ export async function renderMixdown(
   /** "path r" → resolved final path (stretch artifact when r ≠ 1). Lets pass 2 stay fully
    *  synchronous — no awaits interleave the graph build. */
   const resolved = new Map<string, string>();
+  const selectedLanes = new Map<string, ReturnType<typeof audibleSegmentLanes>>();
   const wanted = new Map<string, Promise<void>>();
   // COLD stretch artifacts regenerate here — SERIALIZED (audit): each Rust stretch job holds ~4
   // whole-file f32 copies, and S59 deliberately serialized the apply path for exactly that memory
@@ -135,7 +138,9 @@ export async function renderMixdown(
     for (const seg of playableSegments(track)) {
       const r = segStretch(seg);
       if (segmentPlaysLanes(track, seg)) {
-        for (const out of seg.processedOutputs ?? []) {
+        const lanes = audibleSegmentLanes(track, seg, seg.content.type !== "notes" || !seg.workflow || !!currentVocalBake(track, seg, tempo));
+        selectedLanes.set(seg.id, lanes);
+        for (const out of lanes) {
           if (out.loading || isLaneRowMuted(track, laneRowKey(out), out.laneId)) continue;
           want(out.audioPath, r);
         }
@@ -159,7 +164,7 @@ export async function renderMixdown(
       const segEnd = seg.startTick + seg.durationTicks;
 
       if (segmentPlaysLanes(track, seg)) {
-        for (const out of seg.processedOutputs!) {
+        for (const out of selectedLanes.get(seg.id) ?? []) {
           if (out.loading) continue;
           const rowKey = laneRowKey(out);
           const groupId = laneGroupId(out);

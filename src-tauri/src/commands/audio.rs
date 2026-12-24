@@ -300,6 +300,73 @@ pub struct VocalBlockFile {
     end_frame: u32,
 }
 
+/// Copy the visible window of a baked vocal into the graph's run directory. Preserve sample
+/// values (including leading rests); unlike block assembly this does not fade or normalize.
+#[tauri::command]
+pub async fn window_vocal_workflow_audio(
+    state: State<'_, Arc<AppState>>,
+    path: String,
+    start_ms: f64,
+    duration_ms: f64,
+    output_path: String,
+) -> Result<(), String> {
+    let cache_dir = state.cache_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let error = |details: &str| format!("RENDER_WRITE_FAILED: {details}");
+        if !start_ms.is_finite() || start_ms < 0.0 || !duration_ms.is_finite() || duration_ms <= 0.0 {
+            return Err(error("invalid vocal window"));
+        }
+        let cache = cache_dir.canonicalize().map_err(|e| error(&e.to_string()))?;
+        let out = PathBuf::from(output_path);
+        let parent = out.parent().ok_or_else(|| error("invalid vocal output path"))?
+            .canonicalize().map_err(|e| error(&e.to_string()))?;
+        let out = parent.join(out.file_name().ok_or_else(|| error("missing vocal output name"))?);
+        if !parent.starts_with(&cache) || out.extension().and_then(|e| e.to_str()) != Some("wav") || out.exists() {
+            return Err(error("expected a new vocal WAV inside the cache"));
+        }
+        // The input can be a saved project's packaged bake outside the temporary cache.
+        let mut audio = crate::audio::load_audio(&PathBuf::from(path)).map_err(|e| error(&e.to_string()))?;
+        retain_vocal_window(&mut audio.samples, audio.channels, audio.sample_rate, start_ms, duration_ms);
+        crate::audio::save_wav_f32(&out, &audio).map_err(|e| error(&e.to_string()))
+    })
+    .await
+    .map_err(|e| format!("RENDER_WRITE_FAILED: {e}"))?
+}
+
+fn retain_vocal_window(samples: &mut Vec<f32>, channels: u16, rate: u32, start_ms: f64, duration_ms: f64) {
+    let channels = usize::from(channels.max(1));
+    let frames = samples.len() / channels;
+    let frame = |ms: f64| ((ms * f64::from(rate) / 1000.0).round() as usize).min(frames);
+    let (start, end) = (frame(start_ms), frame(start_ms + duration_ms));
+    if start >= end {
+        // A window can be all trailing rest after the final note. Never leak preceding samples.
+        samples.clear();
+        samples.resize(channels, 0.0);
+    } else {
+        samples.copy_within(start * channels..end * channels, 0);
+        samples.truncate((end - start) * channels);
+    }
+}
+
+#[cfg(test)]
+mod vocal_window_tests {
+    use super::retain_vocal_window;
+
+    #[test]
+    fn keeps_interleaved_window_and_clamps_to_file() {
+        let mut samples = vec![0.0, 0.0, 0.2, -0.3, 0.4, -0.5];
+        retain_vocal_window(&mut samples, 2, 1_000, 1.0, 5.0);
+        assert_eq!(samples, [0.2, -0.3, 0.4, -0.5]);
+    }
+
+    #[test]
+    fn a_window_past_the_file_is_silent() {
+        let mut samples = vec![0.25, 0.5];
+        retain_vocal_window(&mut samples, 1, 1_000, 3.0, 5.0);
+        assert_eq!(samples, [0.0]);
+    }
+}
+
 /// Join score blocks on the same 50 Hz timeline. Boundaries are chosen in score rests.
 #[tauri::command]
 pub async fn assemble_vocal_blocks(

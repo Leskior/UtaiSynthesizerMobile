@@ -1,3 +1,9 @@
+.daw-split-slot {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
 .daw-split {
   flex: 1;
   min-width: 0;
@@ -12,6 +18,18 @@
 .daw-split.editor-snapped > .daw-view { display: none; }
 .daw-split.editor-collapsed > :is(.vocal-editor, .workflow-editor) { display: none; }
 
+/* Leave the ordinary slot measurable while the same editor fills the viewport. Keep system insets
+   for the two divider buttons, but don't reserve room for any application chrome. */
+.daw-split.editor-fullscreen {
+  position: fixed;
+  inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  z-index: 20;
+  background: var(--bg-base);
+}
+.daw-split.editor-fullscreen > :is(.vocal-editor, .workflow-editor) { flex: 1; }
+.daw-workspace[data-editor-fullscreen] > :is(.toolbar, .workspace-status),
+.app-shell:has(.daw-workspace[data-editor-fullscreen]) > :is(.titlebar, .workspace-nav) { visibility: hidden; }
+
 .workflow-divider-bar {
   flex: none;
   height: var(--dock-divider-height);
@@ -23,6 +41,7 @@
 }
 
 .workflow-divider {
+  margin-inline: 44px;
   height: 100%;
   cursor: row-resize;
   touch-action: none;
@@ -30,9 +49,9 @@
 }
 .workflow-divider:focus-visible { outline: 1px solid var(--accent-primary); outline-offset: -1px; }
 
-.dock-close {
+.dock-action {
   position: absolute;
-  inset: 0 0 0 auto;
+  inset-block: 0;
   width: 44px;
   padding: 0;
   display: grid;
@@ -42,13 +61,17 @@
   border-radius: 0;
   color: var(--text-secondary);
 }
-.dock-close:is(:hover, :focus-visible, :active) {
+.dock-close { inset-inline-end: 0; }
+.dock-maximize { inset-inline-start: 0; }
+.editor-fullscreen .dock-maximize { color: var(--accent-primary-bright); }
+.dock-action:is(:hover, :focus-visible, :active) {
   background: var(--bg-elevated, var(--bg-panel));
   color: var(--text-primary);
   outline-offset: -2px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .dock-close { transition: background-color .16s, color .16s; }
+  .dock-action { transition: background-color .16s, color .16s, transform .14s; }
+  .dock-action:active > svg { transform: scale(.90); }
 }
 
 /* Grip hint: a short centered bar (no rounded corners — house style). */

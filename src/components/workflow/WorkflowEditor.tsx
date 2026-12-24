@@ -37,6 +37,8 @@ import { DEFAULT_OUTPUT_GROUP } from "../../lib/constants";
 import i18n from "../../i18n";
 import { executeWorkflow, executeSingleNode, preflightRun, collectCachedPaths, loadCachedOutput, outputLanes, rehydrateRenderState, planDetachGroup, type CachedPath } from "../../lib/workflow/engine";
 import { nodeHistoryFor } from "../../lib/workflow/nodeHistory";
+import { isDryVocalLane, vocalWorkflowKey } from "../../lib/vocal/workflowLanes";
+import { currentVocalBake } from "../../lib/vocal/vocalRender";
 import { logToBackend } from "../../lib/log";
 import { clearBufferCache, loadAudioBuffer } from "../../lib/audio/playback";
 import { ContextMenu, type MenuItem } from "../common/ContextMenu";
@@ -182,6 +184,7 @@ export function WorkflowEditor({ segmentId, style }: Props) {
   // Narrow selectors (NOT the whole store): otherwise WorkflowEditor re-renders on every project-store
   // change incl. the playhead during playback → the reconcile effect churns at frame rate.
   const tracks = useProjectStore((s) => s.tracks);
+  const tempo = useProjectStore((s) => s.tempo);
   const mergeProcessedOutputs = useProjectStore((s) => s.mergeProcessedOutputs);
   const updateTrackRef = useRef(useProjectStore.getState().updateTrack);
   updateTrackRef.current = useProjectStore.getState().updateTrack;
@@ -222,8 +225,12 @@ export function WorkflowEditor({ segmentId, style }: Props) {
   }, [segmentId]);
 
   const segment = tracks
-    .flatMap((tr) => tr.segments.map((s) => ({ trackId: tr.id, seg: s })))
+    .flatMap((tr) => tr.segments.map((s) => ({ trackId: tr.id, track: tr, seg: s })))
     .find((x) => x.seg.id === segmentId);
+  const isVocal = segment?.seg.content.type === "notes";
+  const inputKey = segment && vocalWorkflowKey(segment.seg);
+  const staleVocal = !!(segment && isVocal && segment.seg.processedOutputs?.some(o => !isDryVocalLane(o) && !o.loading &&
+    (o.vocalSourceKey !== inputKey || !currentVocalBake(segment.track, segment.seg, tempo))));
 
   const initialData = segment?.seg.workflow
     ? workflowToReactFlow(segment.seg.workflow)
@@ -561,7 +568,7 @@ export function WorkflowEditor({ segmentId, style }: Props) {
       const segBefore = useProjectStore.getState().tracks.find((t) => t.id === trackId)?.segments.find((s) => s.id === segmentId);
       const stale = new Set<string>();
       for (const o of segBefore?.processedOutputs ?? []) {
-        if (o.loading) continue;
+        if (o.loading || isDryVocalLane(o) || segBefore?.content.type === "notes") continue;
         clearBufferCache(o.audioPath);
         if (o.outputNodeId) stale.add(o.outputNodeId);
       }
@@ -691,6 +698,7 @@ export function WorkflowEditor({ segmentId, style }: Props) {
       const wfNow = useWorkflowStore.getState();
       const activeExec = wfNow.executions[wfNow.renderLinks[segmentId] ?? segmentId];
       const runActive = activeExec?.status === "running";
+      const sourceKey = activeExec?.vocalSourceKey;
       // The run's dispatch-time node roster (split halves share node ids with their source, so the
       // source's roster answers for a linked half too). Placeholders key on MEMBERSHIP, not on the bare
       // "some run is active": a lane whose feeder is NOT part of the running job will never be fed by it
@@ -706,7 +714,7 @@ export function WorkflowEditor({ segmentId, style }: Props) {
         const dep = deposited.get(laneId);
         if (c && (!dep || dep.audioPath !== c.audioPath)) {
           toDecode.push(c);
-          target.push({ laneId, laneLabel: c.laneLabel, group: c.group, audioPath: c.audioPath, totalDurationMs: 0, loading: true, outputNodeId });
+          target.push({ laneId, laneLabel: c.laneLabel, group: c.group, audioPath: c.audioPath, totalDurationMs: 0, loading: true, outputNodeId, vocalSourceKey: c.vocalSourceKey });
         } else if (dep) {
           // unchanged, or cold-cache persisted → KEEP (refresh the display label/group if changed — use
           // the STRUCTURAL label so a rename propagates even with a cold cache where c is undefined)
@@ -714,7 +722,7 @@ export function WorkflowEditor({ segmentId, style }: Props) {
         } else if (runActive && participants.has(fromNode)) {
           // connected and its feeder IS part of the live run but hasn't rendered YET → loading
           // placeholder so the user sees the lane "coming" (covers connecting a stem mid-run).
-          target.push({ laneId, laneLabel, group, audioPath: `__pending_${laneId}`, totalDurationMs: 0, loading: true, outputNodeId });
+          target.push({ laneId, laneLabel, group, audioPath: `__pending_${laneId}`, totalDurationMs: 0, loading: true, outputNodeId, vocalSourceKey: sourceKey });
         }
         // else: uncached + idle (or fed by a node outside the active run) → no lane
       }
@@ -810,6 +818,7 @@ export function WorkflowEditor({ segmentId, style }: Props) {
       e: edgesRef.current.filter((e) => outSet.has(e.target)).map((e) => `${e.source}:${e.sourceHandle}>${e.target}:${e.targetHandle}`).sort(),
       c: Object.keys(cache).sort().map((k) => `${k}=${(cache[k] ?? []).join(",")}`),
       s: wf.executions[segmentId]?.status ?? "",
+      v: inputKey,
       // The Output nodes' GROUP param: a rename must re-reconcile (the KEEP branch relabels the deposited
       // lanes in place) — without this term the rename only landed on the NEXT unrelated sig change,
       // looking broken then applying as a surprise later. Output nodes only — other nodes' param edits
@@ -837,7 +846,7 @@ export function WorkflowEditor({ segmentId, style }: Props) {
     // drop any track lanes whose producing node no longer exists (+ refresh live playback).
     const seg = useProjectStore.getState().tracks.find((t) => t.id === trackId)?.segments.find((s) => s.id === segmentId);
     for (const o of seg?.processedOutputs ?? []) {
-      if (o.outputNodeId && !outSet.has(o.outputNodeId)) {
+      if (o.outputNodeId && !isDryVocalLane(o) && !outSet.has(o.outputNodeId)) {
         useProjectStore.getState().removeProcessedOutputsForNode(trackId, segmentId, o.outputNodeId);
         scheduleReschedule();
       }
@@ -847,7 +856,7 @@ export function WorkflowEditor({ segmentId, style }: Props) {
     // from the SOURCE while linked, so the effect must re-fire when the link RESOLVES (unlinkRender →
     // linkedSource becomes undefined) — the sig gate alone wouldn't re-run it, and the orphan cleanup /
     // final reconcile for edits made while linked would only land on the next unrelated change.
-  }, [nodes, edges, nodeOutputsForSegment, executionState?.status, linkedSource, segmentId, reconcileOutputNode, scheduleReschedule]);
+  }, [nodes, edges, nodeOutputsForSegment, executionState?.status, inputKey, linkedSource, segmentId, reconcileOutputNode, scheduleReschedule]);
 
   // --- Output-group DETACH ("ungroup") -----------------------------------------
   // Requested via app-store `pendingLaneDetach` (from THIS editor's node menu, or from a timeline lane
@@ -965,6 +974,9 @@ export function WorkflowEditor({ segmentId, style }: Props) {
     <div id="daw-segment-editor" className={`workflow-editor${paletteOpen ? " palette-open" : ""}`} style={style} onPointerDownCapture={focusEditor} onFocusCapture={focusEditor}>
       <div className="workflow-header">
         <div className="workflow-header-left">
+          {isVocal && <button className="wf-piano-toggle" title={t("mobile.pianoRoll")} onClick={() => useAppStore.getState().openVocalEditor(segmentId)}>
+            <Icon name="note" size={16} />{t("mobile.pianoRoll")}
+          </button>}
           <button className="mobile-palette-toggle" aria-expanded={paletteOpen} onClick={() => setPaletteOpen(!paletteOpen)}><Icon name="plus" size={16} />{t("mobile.nodes")}</button>
           <span className="workflow-title">
             {t("workflow.title")} — {segmentId.slice(0, 8)}
@@ -972,7 +984,7 @@ export function WorkflowEditor({ segmentId, style }: Props) {
         </div>
         <div className="workflow-header-actions">
           {effExec?.status === "error" && (
-            <span className="wf-error">{effExec.error}</span>
+            <span className="wf-error" title={effExec.error}>{effExec.error}</span>
           )}
           {renderLocked ? (
             // Linked half: the source half owns the single shared render — show its state, don't offer a
@@ -999,6 +1011,9 @@ export function WorkflowEditor({ segmentId, style }: Props) {
           )}
         </div>
       </div>
+      {isVocal && <div className="wf-vocal-hint" role="status">
+        {effExec?.status === "error" && effExec.error !== "Cancelled" ? effExec.error : staleVocal ? t("workflow.vocalInputChanged") : t("workflow.vocalInputHint")}
+      </div>}
       <div className="workflow-body">
         <NodePalette onAddNode={(...args) => { onAddNode(...args); setPaletteOpen(false); }} onDropNode={onDropNode} />
         <div className="workflow-canvas">

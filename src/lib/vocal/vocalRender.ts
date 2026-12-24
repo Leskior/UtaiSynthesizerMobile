@@ -20,6 +20,7 @@ import i18n from "../../i18n";
 import { backendErrorMessage, isCancelError } from "../backendError";
 import { maybeShowErrorModal } from "../errorDisplay";
 import { logToBackend } from "../log";
+import { VOCAL_LANE_ID } from "../constants";
 import { useVoiceModelStore } from "../../store/voice-models";
 import { contentSig, vocalParamsSig } from "../../store/history";
 import { getLoadEpoch } from "../project/projectFile";
@@ -144,7 +145,7 @@ const RENDER_FPS = 50;
  *  Exported from HERE because this module owns the render grid — the floor must never drift from it. */
 export const renderFrameTicks = (tempo: number): number => Math.max(1, Math.ceil(msToTicks(1000 / RENDER_FPS, tempo)));
 /** Stable lane identity for the single baked vocal stem (mirrors an Output-node id — one lane per segment). */
-export const VOCAL_LANE_ID = "vocal";
+export { VOCAL_LANE_ID } from "../constants";
 
 export interface ScoreTriple {
   lyric: string;

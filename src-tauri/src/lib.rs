@@ -1247,6 +1247,7 @@ pub fn run() {
             commands::audio::transpose_audio,
             commands::audio::ensure_cache_dir,
             commands::audio::assemble_vocal_blocks,
+            commands::audio::window_vocal_workflow_audio,
             commands::audio::analyze_segment_tempo,
             commands::audio::stretch_segment_audio,
             commands::storage::get_storage_report,

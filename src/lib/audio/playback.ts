@@ -7,6 +7,8 @@ import { evalCurveAt } from "../f0eval";
 import { LOUDNESS_DB_RANGE } from "../vocalGeometry";
 import type { PitchCurve, Segment } from "../../types/project";
 import { isLaneRowMuted, laneControlFor, segmentPlaysLanes } from "../trackLayout";
+import { audibleSegmentLanes } from "../vocal/workflowLanes";
+import { currentVocalBake } from "../vocal/vocalRender";
 import { useProjectStore } from "../../store/project";
 import type { Track } from "../../types/project";
 import type { AudioTrackData } from "../../store/audio";
@@ -152,6 +154,7 @@ function prewarmScheduleSources(
   tracks: Track[],
   audioFiles: Record<string, AudioTrackData>,
   playheadTick: number,
+  tempo: number,
   supersededBy: number,
 ): Promise<unknown> {
   const jobs: Promise<void>[] = [];
@@ -172,7 +175,7 @@ function prewarmScheduleSources(
       if (seg.loading || seg.startTick + seg.durationTicks <= playheadTick) continue;
       const r = segStretch(seg);
       if (segmentPlaysLanes(track, seg)) {
-        for (const out of seg.processedOutputs ?? []) {
+        for (const out of audibleSegmentLanes(track, seg, seg.content.type !== "notes" || !seg.workflow || !!currentVocalBake(track, seg, tempo))) {
           if (!out.loading && out.audioPath) warm(out.audioPath, r);
         }
       } else if (seg.content.type === "audioClip") {
@@ -205,7 +208,7 @@ export async function playAllTracks(
   // against the ENTRY snapshot (stopPlayback below bumps too, so the snapshot is only valid
   // for the pre-stop window).
   const genAtStart = playGeneration;
-  await prewarmScheduleSources(tracks, audioFiles, playheadTick, genAtStart);
+  await prewarmScheduleSources(tracks, audioFiles, playheadTick, tempo, genAtStart);
   if (playGeneration !== genAtStart) return "superseded"; // a newer call raced past us
 
   stopPlayback();
@@ -255,7 +258,7 @@ export async function playAllTracks(
       const hasLaneOutputs = segmentPlaysLanes(track, seg);
 
       if (hasLaneOutputs) {
-        for (const out of seg.processedOutputs!) {
+        for (const out of audibleSegmentLanes(track, seg, seg.content.type !== "notes" || !seg.workflow || !!currentVocalBake(track, seg, tempo))) {
           if (out.loading) continue; // a still-decoding deposit placeholder — nothing to play yet
           const rowKey = laneRowKey(out); // ROW identity — crossfade pairing + per-row mute
           const groupId = laneGroupId(out); // 组 identity — volume/pan ("recorded on the Output node")

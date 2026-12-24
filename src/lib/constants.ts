@@ -19,6 +19,7 @@ export const TRACK_ADD_FOOTER = 36;
  *  defaults. P4 replaces the free-text field with a group dropdown; lanes are disambiguated by
  *  `laneId` (the Output node id), so a shared display name no longer collapses rows. */
 export const DEFAULT_OUTPUT_GROUP = "Main";
+export const VOCAL_LANE_ID = "vocal";
 
 /** The Output node's accent color — ONE constant for the node chrome AND its palette entry (they had
  *  drifted: palette green vs node amber). Amber = the established Output/deposit status color. */

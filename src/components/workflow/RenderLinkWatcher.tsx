@@ -4,6 +4,8 @@ import { useWorkflowStore } from "../../store/workflow";
 import { useAudioStore } from "../../store/audio";
 import { useAppStore } from "../../store/app";
 import { depositFromCache, hasUndepositedCache } from "../../lib/workflow/engine";
+import { currentVocalBake } from "../../lib/vocal/vocalRender";
+import { audibleSegmentLanes } from "../../lib/vocal/workflowLanes";
 import type { Workflow } from "../../types/project";
 
 /** Segments currently being headless-deposited (async decode) — guards against re-firing the deposit every
@@ -53,6 +55,16 @@ export function RenderLinkWatcher() {
   // The open editor's segment is EXCLUDED from the settle pass (its mounted reconciler owns deposit);
   // subscribing means closing the editor right after a settle re-runs the effect and we take over.
   const workflowSegmentId = useAppStore((s) => s.workflowSegmentId);
+
+  useEffect(() => useProjectStore.subscribe((next, prev) => {
+    if (!useAudioStore.getState().isPlaying || (next.tracks === prev.tracks && next.tempo === prev.tempo)) return;
+    const wetPaths = ({ tracks, tempo }: typeof next) => tracks.flatMap(track => track.segments.flatMap(seg => {
+      if (seg.content.type !== "notes" || !seg.workflow || !seg.processedOutputs?.some(o => o.vocalSourceKey)) return [];
+      return audibleSegmentLanes(track, seg, !!currentVocalBake(track, seg, tempo))
+        .filter(o => o.vocalSourceKey).map(o => `${seg.id}:${o.audioPath}`);
+    })).sort().join("\n");
+    if (wetPaths(next) !== wetPaths(prev)) useAudioStore.getState().bumpSchedule();
+  }), []);
 
   useEffect(() => {
     const links = Object.entries(renderLinks);
@@ -124,7 +136,7 @@ export function RenderLinkWatcher() {
       const loc = locate(segId);
       if (!loc) continue;
       const outs = loc.seg.processedOutputs;
-      if (!outs?.some((o) => o.loading) && !hasUndepositedCache(segId, loc.seg.workflow, outs)) continue;
+      if (!outs?.some((o) => o.loading && o.laneId !== "vocal") && !hasUndepositedCache(segId, loc.seg.workflow, outs)) continue;
       headlessDeposit(loc.trackId, segId, loc.seg.workflow);
     }
 
