@@ -1,4 +1,14 @@
 pub mod convert;
+#[cfg(any(target_os = "android", test))]
+mod faiss_flat;
+#[cfg(target_os = "android")]
+mod rvc_mobile_import;
+#[cfg(target_os = "android")]
+pub(crate) mod rvc_roundtrip;
+#[cfg(target_os = "android")]
+pub(crate) mod rvc_training_export;
+#[cfg(target_os = "android")]
+mod torch_pickle;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -408,6 +418,40 @@ impl ModelRegistry {
         //                   output through the ordinary direct-onnx flow.
         let mut vocoder_tmp: Option<PathBuf> = None;
         let mut effective_src = src_path.to_path_buf();
+        #[cfg(target_os = "android")]
+        let prepared_rvc = if matches!(model_type, ModelType::Rvc)
+            && src_path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pth"))
+        {
+            let staged = rvc_mobile_import::prepare(&subdir, src_path, index_file, app_dir)?;
+            effective_src = staged.onnx();
+            Some(staged)
+        } else {
+            None
+        };
+        #[cfg(target_os = "android")]
+        let prepared_index = prepared_rvc.as_ref().and_then(|s| s.index());
+        #[cfg(target_os = "android")]
+        let validated_npy = (|| -> Result<Option<Option<PathBuf>>> {
+            if !matches!(model_type, ModelType::Rvc) || prepared_rvc.is_some()
+                || !effective_src.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("onnx")) {
+                return Ok(None);
+            }
+            let Some(sidecar) = rvc_roundtrip::validate_portable(&effective_src)? else { return Ok(None); };
+            if rvc_roundtrip::kind(&sidecar) == Some("rvc_training_origin") {
+                rvc_mobile_import::check_dynamic_output(&effective_src, 768, 40000)?;
+            }
+            let sibling = effective_src.with_extension("npy");
+            if index_file.is_some_and(|p| p != sibling) {
+                return Err(crate::UtaiError::Model("RVC_PACKAGE_INVALID: use the model's matching retrieval file or import its ZIP".into()));
+            }
+            Ok(Some(sibling.is_file().then_some(sibling)))
+        })()?;
+        #[cfg(target_os = "android")]
+        let exact_index = prepared_rvc.is_some() || validated_npy.is_some();
+        #[cfg(target_os = "android")]
+        let index_file = if prepared_rvc.is_some() { prepared_index.as_deref() }
+            else if let Some(p) = &validated_npy { p.as_deref() } else { index_file };
+        let index_source = src_path;
         if matches!(model_type, ModelType::NsfHifigan) {
             let src_is_onnx = src_path
                 .extension()
@@ -586,8 +630,26 @@ impl ModelRegistry {
             std::fs::remove_dir_all(tmp).ok();
         }
 
-        let index_path =
-            self.resolve_index(&stem, &model_type, src_path, index_file, app_dir, &mut warnings);
+        #[cfg(target_os = "android")]
+        let index_path = if exact_index {
+            match index_file {
+                Some(p) => {
+                    let to = onnx_path.with_extension("npy");
+                    if let Err(e) = std::fs::copy(p, &to) {
+                        sweep_partial_import(&subdir, &stem);
+                        return Err(e.into());
+                    }
+                    Some(to)
+                }
+                None => None,
+            }
+        } else {
+            self.resolve_index(&stem, &model_type, index_source, index_file, app_dir, config.features_dim, &mut warnings)
+        };
+        #[cfg(not(target_os = "android"))]
+        let index_path = self.resolve_index(
+            &stem, &model_type, index_source, index_file, app_dir, config.features_dim, &mut warnings,
+        );
 
         let diffusion_path = self
             .resolve_diffusion_assets(
@@ -683,6 +745,14 @@ impl ModelRegistry {
             return Err(crate::UtaiError::Model(
                 "PACKAGE_INVALID: package has no main .onnx".to_string(),
             ));
+        }
+        #[cfg(target_os = "android")]
+        if matches!(model_type, ModelType::Rvc) {
+            if let Some(sidecar) = rvc_roundtrip::validate_portable(&src_onnx)? {
+                if rvc_roundtrip::kind(&sidecar) == Some("rvc_training_origin") {
+                    rvc_mobile_import::check_dynamic_output(&src_onnx, 768, 40000)?;
+                }
+            }
         }
 
         // Same-name same-type re-import = REPLACE (removes old files first → the base stem is free
@@ -1048,6 +1118,7 @@ impl ModelRegistry {
         src_path: &Path,
         index_file: Option<&Path>,
         app_dir: &Path,
+        features_dim: u32,
         warnings: &mut Vec<String>,
     ) -> Option<PathBuf> {
         if matches!(model_type, ModelType::SoVits) {
@@ -1073,7 +1144,7 @@ impl ModelRegistry {
                 return copy_npy_index(idx_path, &npy_dest, warnings);
             }
             if ext.eq_ignore_ascii_case("index") {
-                return try_index_conversion(idx_path, &npy_dest, app_dir, warnings);
+                return try_index_conversion(idx_path, &npy_dest, app_dir, features_dim, warnings);
             }
             warnings.push(format!("WARN_INDEX_TYPE_UNSUPPORTED: {}", idx_path.display()));
             return None;
@@ -1087,7 +1158,7 @@ impl ModelRegistry {
 
         let auto_index = src_path.with_extension("index");
         if auto_index.exists() {
-            return try_index_conversion(&auto_index, &npy_dest, app_dir, warnings);
+            return try_index_conversion(&auto_index, &npy_dest, app_dir, features_dim, warnings);
         }
 
         // Also check for added_*.index (RVC trainer naming) or an index carrying the source stem.
@@ -1105,7 +1176,7 @@ impl ModelRegistry {
                         if fname.starts_with("added_")
                             || (!src_stem.is_empty() && fname.contains(&src_stem))
                         {
-                            return try_index_conversion(&p, &npy_dest, app_dir, warnings);
+                            return try_index_conversion(&p, &npy_dest, app_dir, features_dim, warnings);
                         }
                     }
                 }
@@ -1436,6 +1507,14 @@ pub(crate) fn write_model_package(
         .ok_or_else(|| "EXPORT_FAILED: model path has no stem".to_string())?;
 
     let fam = collect_stem_family(dir, &stem);
+    #[cfg(target_os = "android")]
+    let strict = if matches!(entry.model_type, ModelType::Rvc) {
+        rvc_roundtrip::validate_portable(&entry.path).map_err(|e| format!("RVC_PACKAGE_INVALID: {e}"))?
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "android"))]
+    let strict: Option<serde_json::Value> = None;
     // (abs source, archive member name) — files under their basename; the two asset dirs walked
     // one level deep into `<dirname>/<filename>` (copy_dir_flat's contract — attachments are flat).
     let mut members: Vec<(PathBuf, String)> = Vec::new();
@@ -1467,13 +1546,33 @@ pub(crate) fn write_model_package(
         return Err("EXPORT_FAILED: model has no main .onnx on disk".to_string());
     }
 
+    let mut package_stem = stem.as_str();
+    let mut config_member = None;
+    if let Some(sidecar) = strict {
+        if entry.name.trim() != entry.name || entry.name.is_empty() || entry.name.chars().count() > 128 || entry.name.chars().any(char::is_control) {
+            return Err("RVC_PACKAGE_INVALID: display name must be 1–128 characters without control characters".into());
+        }
+        package_stem = "voice";
+        members.retain_mut(|(_, item)| {
+            if item == &main_onnx || item == &format!("{stem}.npy") {
+                *item = format!("voice{}", &item[stem.len()..]);
+                true
+            } else { false }
+        });
+        let mut canonical = serde_json::Map::new();
+        for key in ["type", "version", "sample_rate", "features_dim", "hop_ms", "n_speakers", "min_frames", "inputs", "noise", "rvc_roundtrip", "rvc_training_origin"] {
+            if let Some(value) = sidecar.get(key) { canonical.insert(key.to_owned(), value.clone()); }
+        }
+        canonical.insert("name".into(), serde_json::Value::String(entry.name.clone()));
+        config_member = Some(serde_json::to_vec_pretty(&canonical).map_err(|e| e.to_string())?);
+    }
     let manifest = serde_json::json!({
         "format": PACKAGE_FORMAT,
         "version": 1,
         "app": "UtaiSynthesizer",
         "name": entry.name,
         "model_type": model_type_str,
-        "stem": stem,
+        "stem": package_stem,
     });
     let manifest_bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|e| format!("EXPORT_FAILED: manifest: {e}"))?;
@@ -1496,6 +1595,10 @@ pub(crate) fn write_model_package(
             .map_err(|e| format!("EXPORT_FAILED: zip manifest: {e}"))?;
         zip.write_all(&manifest_bytes)
             .map_err(|e| format!("EXPORT_FAILED: write manifest: {e}"))?;
+        if let Some(data) = &config_member {
+            zip.start_file("voice.json", opts).map_err(|e| e.to_string())?;
+            zip.write_all(data).map_err(|e| e.to_string())?;
+        }
 
         for (src, arc) in &members {
             zip.start_file(arc.replace('\\', "/"), opts)
@@ -1521,7 +1624,8 @@ pub(crate) fn write_model_package(
     tracing::info!("Exported model '{}' -> {}", entry.name, dest.display());
     Ok(ExportOutcome {
         file: dest.to_string_lossy().to_string(),
-        included: members.into_iter().map(|(_, a)| a).collect(),
+        included: config_member.into_iter().map(|_| "voice.json".to_owned())
+            .chain(members.into_iter().map(|(_, a)| a)).collect(),
     })
 }
 
@@ -1644,9 +1748,10 @@ fn try_index_conversion(
     index_path: &Path,
     npy_dest: &Path,
     app_dir: &Path,
+    features_dim: u32,
     warnings: &mut Vec<String>,
 ) -> Option<PathBuf> {
-    match convert::convert_index_to_npy(index_path, npy_dest, app_dir) {
+    match convert::convert_index_to_npy(index_path, npy_dest, app_dir, features_dim) {
         Ok(()) => Some(npy_dest.to_path_buf()),
         Err(e) => {
             tracing::warn!("Index conversion failed for {}: {}", index_path.display(), e);

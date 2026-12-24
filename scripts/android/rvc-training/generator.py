@@ -109,3 +109,35 @@ class RVCInference(nn.Module):
         z_prior = (mean + torch.exp(logs) * rnd) * mask
         z = model.flow(z_prior, mask, g=condition, reverse=True)
         return model.dec(z * mask, pitchf, g=condition)
+
+
+def export_inference_branch(model, args, path):
+    """Trace the mobile eval branch with the stock converter's NSF oscillator."""
+    from converter.architectures.rvc_v2 import SineGen
+
+    source = model.dec.m_source
+    original = source.l_sin_gen
+    stable = SineGen(
+        original.sampling_rate,
+        harmonic_num=original.harmonic_num,
+        sine_amp=original.sine_amp,
+        noise_std=original.noise_std,
+        voiced_threshold=original.voiced_threshold,
+    )
+    # The oscillator has no weights. Keep l_linear and all other model.* names
+    # unchanged for ORT checkpoint substitution. Training keeps the original
+    # stochastic-input synthesis path and is exported before this branch.
+    training_modes = [(module, module.training) for module in model.modules()]
+    source.l_sin_gen = stable
+    try:
+        torch.onnx.export(RVCInference(model).eval(), args, str(path),
+            input_names=['phone', 'phone_lengths', 'pitch', 'pitchf', 'sid', 'rnd'],
+            output_names=['audio'],
+            dynamic_axes={'phone': {1: 'seq_len'}, 'pitch': {1: 'seq_len'},
+                          'pitchf': {1: 'seq_len'}, 'rnd': {2: 'seq_len'},
+                          'audio': {2: 'audio_len'}},
+            opset_version=17, dynamo=False, do_constant_folding=False)
+    finally:
+        source.l_sin_gen = original
+        for module, training in training_modes:
+            module.training = training

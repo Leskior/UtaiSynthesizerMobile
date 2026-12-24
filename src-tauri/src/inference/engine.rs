@@ -43,6 +43,8 @@ pub struct OnnxEngine {
     in_flight: AtomicUsize,
     #[cfg(target_os = "android")]
     rvc_acceleration: Mutex<super::rvc_accel::Cache>,
+    #[cfg(target_os = "android")]
+    validation_cpu_only: bool,
 }
 
 /// RAII guard for `in_flight` — decrements on drop so `run()`'s error paths count down too, and
@@ -153,7 +155,31 @@ impl OnnxEngine {
             in_flight: AtomicUsize::new(0),
             #[cfg(target_os = "android")]
             rvc_acceleration: Mutex::new(super::rvc_accel::Cache::default()),
+            #[cfg(target_os = "android")]
+            validation_cpu_only: false,
         }
+    }
+
+    /// Isolate RVC format validation from the user's Android EP policy.
+    #[cfg(target_os = "android")]
+    pub(crate) fn new_rvc_validation_cpu() -> Self {
+        Self { validation_cpu_only: true, ..Self::new() }
+    }
+
+    fn build_for_engine(&self, path: &Path, device: &DeviceConfig, mem_pattern: bool) -> Result<(Session, String)> {
+        #[cfg(target_os = "android")]
+        if self.validation_cpu_only {
+            let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4));
+            let builder = Session::builder().map_err(|e| UtaiError::Inference(format!("RVC validation CPU EP: {e}")))?
+                .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
+                .and_then(|b| b.with_intra_threads(threads))
+                .and_then(|b| b.with_intra_op_spinning(false))
+                .and_then(|b| b.with_memory_pattern(mem_pattern))
+                .and_then(|b| b.with_execution_providers([ort::ep::CPU::default().build().error_on_failure()]))
+                .map_err(|e| UtaiError::Inference(format!("RVC validation CPU EP: {e}")))?;
+            return commit(builder, path).map(|session| (session, "CPU (validation)".into()));
+        }
+        build_session(path, device, mem_pattern)
     }
 
     pub fn set_device(&self, config: DeviceConfig) {
@@ -267,7 +293,7 @@ impl OnnxEngine {
 
         // Miss → build outside the write lock (commit_from_file is the slow part).
         tracing::info!("Building ONNX session: {} (device={:?})", path.display(), device);
-        let (session, actual_device) = build_session(path, &device, mem_pattern)?;
+        let (session, actual_device) = self.build_for_engine(path, &device, mem_pattern)?;
 
         // Declared before the guard so LRU-evicted sessions tear down AFTER the write lock
         // releases (drop order is reverse declaration order).

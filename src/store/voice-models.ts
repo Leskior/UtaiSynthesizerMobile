@@ -28,6 +28,8 @@ export interface VoiceModelConfig {
    * "spk_mix" input replacing scalar "sid"). `n_spk` = emb_g table width (the blend vector
    * length). Absent on single-speaker / pre-①c models — gates the δ blend stack UI. */
   spk_mix?: { available?: boolean; n_spk?: number };
+  rvc_roundtrip?: { profile: string; retrieval: { rows: number; dim: number } | null };
+  rvc_training_origin?: { kind: "android-ort"; version: number; profile?: string };
   /** serde(flatten)-ed extras from the json pass through untyped. */
   [extra: string]: unknown;
 }

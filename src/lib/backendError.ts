@@ -704,6 +704,9 @@ export const CODE_KEYS: Record<string, CodeEntry> = {
   // path is untouched — the user still picks the vocoder per render.
   WARN_DIFFUSION_VOCODER_CUSTOM: { key: "backend.WARN_DIFFUSION_VOCODER_CUSTOM" },
   WARN_DIFFUSION_VOCODER_UNKNOWN: { key: "backend.WARN_DIFFUSION_VOCODER_UNKNOWN" },
+  RVC_MOBILE_IMPORT_FAILED: { key: "backend.RVC_MOBILE_IMPORT_FAILED" },
+  RVC_MOBILE_EXPORT_METADATA_FAILED: { key: "backend.RVC_MOBILE_EXPORT_METADATA_FAILED" },
+  RVC_PACKAGE_INVALID: { key: "backend.RVC_PACKAGE_INVALID" },
   WARN_INDEX_CONVERT_FAILED: { key: "backend.WARN_INDEX_CONVERT_FAILED" },
   WARN_INDEX_COPY_FAILED: { key: "backend.WARN_INDEX_COPY_FAILED" },
   WARN_INDEX_MISSING: { key: "backend.WARN_INDEX_MISSING" },

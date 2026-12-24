@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
-import { openDestDir, openSource, openModelSource, saveTarget } from "../../lib/fileDialog";
+import { isAndroid, openDestDir, openSource, openModelSource, saveTarget } from "../../lib/fileDialog";
 import { convertFileSrc, invoke } from "../../lib/invoke";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
@@ -248,6 +248,7 @@ function ImportDialog({ lang, voiceType, onClose, onDone }: ImportDialogProps) {
   const [importing, setImporting] = useState(false);
   const [err, setErr] = useState("");
   const isVocoder = voiceType === "vocoder";
+  const mobileRvc = isAndroid() && voiceType === "rvc";
 
   const browse = useCallback(async (title: string, exts: string[]) => {
     // "*" filter: community vocoder checkpoints are often extensionless
@@ -273,6 +274,13 @@ function ImportDialog({ lang, voiceType, onClose, onDone }: ImportDialogProps) {
     }
   }, [browse, lang, isVocoder]);
 
+  const handleBrowsePth = useCallback(async () => {
+    const p = await browse(lang === "zh" ? "选择 RVC PTH 权重" : "Select RVC PTH weights", ["pth"]);
+    if (!p) return;
+    setModelPath(p);
+    setModelName((p.split(/[/\\]/).pop() ?? "").replace(/(?:-[a-f0-9]{16})?\.pth$/i, ""));
+  }, [browse, lang]);
+
   const handleBrowseVocoderConfig = useCallback(async () => {
     const p = await browse(lang === "zh" ? "选择声码器配置 (config.json)" : "Select vocoder config (config.json)", ["json"]);
     if (p) setVocoderConfigPath(p);
@@ -283,12 +291,12 @@ function ImportDialog({ lang, voiceType, onClose, onDone }: ImportDialogProps) {
     // .pkl / pre-converted .npy — the backend routes by model type + file extension.
     const isRvcPick = voiceType === "rvc";
     const title = isRvcPick
-      ? (lang === "zh" ? "选择索引文件 (.index)" : "Select index file (.index)")
+      ? t18({ zh: "选择检索文件 (.npy / .index)", en: "Select retrieval data (.npy / .index)", ja: "検索ファイル (.npy / .index) を選択" }, lang)
       : (lang === "zh" ? "选择聚类/检索模型 (.pt / .pkl)" : "Select cluster/retrieval model (.pt / .pkl)");
-    const exts = isRvcPick ? ["npy"] : ["pt", "pkl", "pickle", "npy"];
+    const exts = isRvcPick ? (mobileRvc ? ["index", "npy"] : ["npy"]) : ["pt", "pkl", "pickle", "npy"];
     const p = await browse(title, exts);
     if (p) setIndexPath(p);
-  }, [browse, lang, voiceType]);
+  }, [browse, lang, voiceType, mobileRvc]);
 
   // SoVITS only: the separate shallow-diffusion model pair (.pt + config .yaml). The .yaml is
   // optional here — export_diffusion.py auto-resolves it next to the .pt (same stem → unique
@@ -371,14 +379,16 @@ function ImportDialog({ lang, voiceType, onClose, onDone }: ImportDialogProps) {
       <div className="rm-import-dialog" onClick={(e) => e.stopPropagation()}>
         <div className="rm-import-title">{Z("title")}</div>
         <p className="rm-voice-hint">{t18({ zh: "导入 ONNX 时请同时选择同名 JSON 和配套 NPY。含浅扩散等附件的模型请导入完整 ZIP 模型包。", en: "Select ONNX together with its JSON and NPY companions. Use a complete model ZIP for diffusion attachments.", ja: "ONNX と JSON・NPY をまとめて選択してください。拡散の付属データは完全なモデル ZIP で取り込んでください。" }, lang)}</p>
+        {mobileRvc && <p className="rm-voice-hint">{t18({ zh: "也可在手机上转换标准 RVC v1/v2 带音高 PTH（32/40/48 kHz），无需 PyTorch。索引可选 FlatL2 / IVFFlat；训练存档和自定义声码器暂不支持。转换成功后可在声库菜单导出 UTAI 包。", en: "Convert stock pitch-conditioned RVC v1/v2 PTH (32/40/48 kHz) on your phone without PyTorch. Optional FlatL2/IVFFlat index. Training checkpoints and custom vocoders are not supported. Use the voice menu to export the UTAI package after import.", ja: "標準の F0 付き RVC v1/v2 PTH（32/40/48 kHz）を PyTorch なしで変換できます。FlatL2 / IVFFlat は任意。学習用チェックポイントや独自ボコーダーは非対応です。" }, lang)}</p>}
 
         {err && <div className="rm-import-error">{err}</div>}
 
         <div className="rm-import-field">
-          <label>ONNX <span className="rm-required">{Z("required")}</span></label>
+          <label>{mobileRvc ? "ONNX / PTH" : "ONNX"} <span className="rm-required">{Z("required")}</span></label>
           <div className="rm-import-row">
             <input type="text" readOnly value={modelPath} placeholder="..." className="rm-import-path" />
             <button onClick={handleBrowseModel}>{Z("browseBtn")}</button>
+            {mobileRvc && <button onClick={handleBrowsePth} disabled={importing}>{lang === "zh" ? "选择 PTH" : "Select PTH"}</button>}
           </div>
         </div>
 
@@ -397,11 +407,13 @@ function ImportDialog({ lang, voiceType, onClose, onDone }: ImportDialogProps) {
 
         {!isVocoder && (
         <div className="rm-import-field">
-          <label>NPY</label>
+          <label>{mobileRvc ? "INDEX / NPY" : "NPY"} {mobileRvc && t18({ zh: "（可选）", en: "(optional)", ja: "（任意）" }, lang)}</label>
           <div className="rm-import-row">
             <input type="text" readOnly value={indexPath} placeholder="..." className="rm-import-path" />
             <button onClick={handleBrowseIndex}>{Z("browseBtn")}</button>
+            {indexPath && <button onClick={() => setIndexPath("")} disabled={importing}>{t18({ zh: "清除", en: "Clear", ja: "クリア" }, lang)}</button>}
           </div>
+          {mobileRvc && <p className="rm-voice-hint">{t18({ zh: "PTH 导入支持标准带 F0 的 v1/v2（32、40、48 kHz）。检索文件须匹配：v1 为 256 维，v2 为 768 维。", en: "PTH import accepts stock F0 v1/v2 at 32, 40 and 48 kHz. Retrieval must match: 256 dimensions for v1, 768 for v2.", ja: "標準の F0 付き v1/v2（32、40、48 kHz）の PTH を取り込めます。検索データは v1 が 256 次元、v2 が 768 次元です。" }, lang)}</p>}
         </div>
         )}
 
@@ -633,6 +645,46 @@ interface DefaultVocoderInfo {
   num_mels: number | null;
 }
 
+function VoiceDetails({ model: m, lang }: { model: VoiceModelEntry; lang: string }) {
+  const rt = m.config?.rvc_roundtrip;
+  const trained = m.config?.rvc_training_origin?.kind === "android-ort";
+  const [open, setOpen] = useState(false);
+  const [community, setCommunity] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setCommunity(null);
+    void invoke<boolean>("has_community_source", { name: m.name, modelType: m.model_type === "Rvc" ? "rvc" : "sovits" })
+      .then((value) => { if (active) setCommunity(value); })
+      .catch(() => { if (active) setCommunity(false); });
+    return () => { active = false; };
+  }, [open, m.name, m.model_type, m.path, rt, trained]);
+  const words = (zh: string, en: string, ja: string) => t18({ zh, en, ja }, lang);
+  const origin = trained ? words("手机训练", "Trained on Android", "Android で学習")
+    : rt ? words("标准 RVC 转换", "Standard RVC conversion", "標準 RVC 変換")
+    : words("未记录", "Not recorded", "未記録");
+  const rows = [
+    [words("类型 / 版本", "Type / version", "種類 / バージョン"), `${m.model_type} · ${m.config?.version ?? "—"}`],
+    [words("采样率 / 特征维数", "Sample rate / feature width", "サンプルレート / 特徴次元"), `${formatSampleRateKhz(m.sample_rate)} / ${m.config?.features_dim ?? "—"}`],
+    [words("主图 / 精度", "Main graph / precision", "主グラフ / 精度"), `${m.format === "Onnx" ? "ONNX" : m.format} / ${rt || trained ? "FP32" : "—"}`],
+    [words("来源", "Origin", "由来"), origin],
+    [words("说话人 ID", "Speaker IDs", "話者 ID"), voiceSpeakerOptions(m).map(({ id, label }) => `${id} · ${label}`).join(" / ") || "—"],
+    [words("检索", "Retrieval", "検索"), rt?.retrieval ? `${rt.retrieval.rows} × ${rt.retrieval.dim} · NPY` : m.index_path ? words("已附带", "Attached", "添付済み") : "—"],
+    [words("包配置", "Package profile", "パッケージ構成"), rt?.profile ?? m.config?.rvc_training_origin?.profile ?? words("普通推理包", "Inference package", "推論パッケージ")],
+    [words("社区导出", "Community export", "コミュニティ書き出し"), community === true ? words("可用", "Available", "利用可") : community === false ? words("不可用", "Unavailable", "利用不可") : "—"],
+  ];
+  return <details className="rm-voice-details" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary className="rm-voice-item-name" title={words("声库详情", "Voice details", "音源の詳細")}>{m.name}</summary>
+    <dl>{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    {rt && <p>{words("可尝试重建推理 PTH；导出前验证文件，不等同于恢复原件。", "Inference PTH can be rebuilt after validation; it is not the original checkpoint.", "検証後に推論用 PTH を再構成できます。元の重みファイルとは異なります。")}</p>}
+    {trained && !rt && <p>{community === true
+      ? words("社区 PTH 保留原始生成器推理权重，不含续训状态或检索索引。不同推理引擎的输出可能略有不同。", "Community PTH preserves the generator’s inference weights, without optimizer state or a retrieval index. Output may differ between inference engines.", "コミュニティ PTH は生成器の推論用重みを保持します。学習状態や検索インデックスは含まず、出力は推論エンジンにより異なる場合があります。")
+      : community === false
+        ? words("此训练图版本不支持社区 PTH，仍可导出 UTAI 包。", "This training graph revision does not support community PTH. UTAI export remains available.", "この学習グラフはコミュニティ PTH に対応していません。UTAI パッケージは書き出せます。")
+        : words("正在检查训练图的社区 PTH 导出资格…", "Checking this training graph for community PTH export…", "学習グラフのコミュニティ PTH 対応を確認しています…")}</p>}
+  </details>;
+}
+
 function VoiceModelsTab({ lang }: { lang: string }) {
   // S82d: ONE active speaker per model row, shared by the audition button AND the range row.
   // The two rows used to carry their own selects (each with its own state, able to point at
@@ -852,7 +904,7 @@ function VoiceModelsTab({ lang }: { lang: string }) {
               }} />
               )}
               <div className="rm-voice-item-info">
-                <span className="rm-voice-item-name">{m.name}</span>
+                {isVocoder ? <span className="rm-voice-item-name">{m.name}</span> : <VoiceDetails model={m} lang={lang} />}
                 {isVocoder ? (
                   <>
                   {/* S82d r6: vocoder meta is DELIBERATELY two lines — identity badges first,
@@ -1009,11 +1061,17 @@ function VoiceExportButton({ m, voiceType, lang, picking, onPicking }: {
   picking: boolean; onPicking: (on: boolean) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  // S167: on Export the user picks the format inline: UTAI .zip (lossless re-importable package)
-  // vs community-standard files into a plain folder. The community choice is enabled only when
-  // the training-side source still exists — installed models are ONNX-only, so the `.pth` must
-  // come from the export ledger (has_community_source).
+  // Community availability is checked off the UI thread for verified Android training graphs.
   const [communityOk, setCommunityOk] = useState<boolean | null>(null);
+  const trained = m.config?.rvc_training_origin?.kind === "android-ort";
+  useEffect(() => {
+    if (!picking) return;
+    let active = true;
+    void invoke<boolean>("has_community_source", { name: m.name, modelType: voiceType })
+      .then((ok) => { if (active) setCommunityOk(ok); })
+      .catch(() => { if (active) setCommunityOk(false); });
+    return () => { active = false; };
+  }, [picking, m.name, m.path, voiceType]);
 
   const guardBusyModel = useCallback((): boolean => {
     const vm = useVoiceModelStore.getState();
@@ -1070,22 +1128,16 @@ function VoiceExportButton({ m, voiceType, lang, picking, onPicking }: {
     }
   }, [busy, guardBusyModel, m.name, voiceType, lang]);
 
-  const onExport = useCallback(async () => {
+  const onExport = useCallback(() => {
     if (busy || !guardBusyModel()) return;
     if (voiceType === "vocoder") {
       // vocoders have no community-standard format — go straight to the .zip package
       void zipFlow();
       return;
     }
-    let ok = false;
-    try {
-      ok = await invoke<boolean>("has_community_source", { name: m.name, modelType: voiceType });
-    } catch {
-      ok = false;
-    }
-    setCommunityOk(ok);
+    setCommunityOk(null);
     onPicking(true);
-  }, [busy, guardBusyModel, m.name, voiceType, zipFlow, onPicking]);
+  }, [busy, guardBusyModel, voiceType, zipFlow, onPicking]);
 
   if (picking) {
     return (
@@ -1103,10 +1155,17 @@ function VoiceExportButton({ m, voiceType, lang, picking, onPicking }: {
           disabled={busy || communityOk !== true}
           onClick={() => { onPicking(false); void communityFlow(); }}
           title={communityOk === true
-            ? t18({ zh: "复制原始权重到文件夹；RVC 不生成 FAISS 索引，索引矩阵请用 UTAI ZIP 保留", en: "Copy original weights to a folder; RVC exports no FAISS index. Use UTAI ZIP to retain NPY.", ja: "元の重みをフォルダーにコピー。RVC の FAISS 索引は生成しません。NPY の保持には UTAI ZIP を使用してください。" }, lang)
-            : t18({ zh: "没有保留可导出的原始权重。请使用 UTAI ZIP 模型包导出。", en: "No retained source weights are available. Export a UTAI model ZIP instead.", ja: "元の重みが保持されていません。UTAI モデル ZIP として書き出してください。" }, lang)}
+            ? trained
+              ? t18({ zh: "导出生成器推理权重，不含续训状态或索引", en: "Export generator inference weights without training state or an index", ja: "生成器の推論用重みを書き出します。学習状態やインデックスは含みません" }, lang)
+              : t18({ zh: "导出推理权重；支持时附带 NPY，不生成 .index", en: "Export inference weights and NPY where supported; no .index is generated.", ja: "推論用重みと対応する場合は NPY を出力します。.index は作成しません。" }, lang)
+            : communityOk === null
+              ? t18({ zh: "正在检查可导出格式", en: "Checking available export formats", ja: "書き出し形式を確認しています" }, lang)
+              : t18({ zh: "没有可用的社区权重或受支持的训练图。请导出 UTAI 包。", en: "No compatible community weights or supported training graph. Export a UTAI package instead.", ja: "対応する重みや学習グラフがありません。UTAI を書き出してください。" }, lang)}
         >
-          {t18({ zh: "社区格式（文件夹）", en: "Community format (folder)", ja: "コミュニティ形式（フォルダー）" }, lang)}
+          {voiceType === "rvc" ? trained
+            ? t18({ zh: "社区 PTH", en: "Community PTH", ja: "コミュニティ PTH" }, lang)
+            : t18({ zh: "社区 PTH + 可选 NPY", en: "Community PTH + optional NPY", ja: "コミュニティ PTH + 任意の NPY" }, lang)
+            : t18({ zh: "社区格式（文件夹）", en: "Community format (folder)", ja: "コミュニティ形式（フォルダー）" }, lang)}
         </button>
         <button className="model-export-btn" disabled={busy} onClick={() => onPicking(false)}>
           {t18({ zh: "取消", en: "Cancel", ja: "キャンセル" }, lang)}
@@ -1126,7 +1185,9 @@ function VoiceExportButton({ m, voiceType, lang, picking, onPicking }: {
             en: "Export as a .zip package to import on another device",
             ja: "他のデバイスで取り込める .zip パッケージに書き出し",
           }, lang)
-        : t18({
+        : voiceType === "rvc"
+          ? t18({ zh: "导出 UTAI 包或社区 PTH 与检索数据", en: "Export a UTAI package or community PTH and retrieval data", ja: "UTAI パッケージ、またはコミュニティ PTH と検索データを書き出す" }, lang)
+          : t18({
             zh: "导出为 .zip 模型包，可在其它设备导入（含索引/聚类/扩散/头像）",
             en: "Export as a .zip package to import on another device (includes index / cluster / diffusion / avatar)",
             ja: "他のデバイスで取り込める .zip パッケージに書き出し（インデックス/クラスタ/拡散/アバターを含む）",

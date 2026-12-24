@@ -352,9 +352,7 @@ pub async fn export_model(
     Ok(outcome)
 }
 
-/// Does an installed model retain original weights for a native copy-only community export?
-/// Drives the enabled/disabled state of the「community format」choice in the manager's
-/// export flow — the honest answer is often "no" (imported packages carry no `.pth`).
+/// Check community source availability. Full parameter validation still runs before publication.
 #[tauri::command]
 pub async fn has_community_source(
     state: State<'_, Arc<AppState>>,
@@ -366,14 +364,23 @@ pub async fn has_community_source(
     }
     let Some(mt) = parse_voice_type(&model_type) else { return Ok(false) };
     let Some(entry) = state.models.get_by_type(&name, &mt) else { return Ok(false) };
-    Ok(match retained_community_source(&entry.path) {
-        Some((_, cfg)) => !matches!(mt, ModelType::SoVits) || cfg.is_some(),
-        None => false,
-    })
+    #[cfg(target_os = "android")]
+    if matches!(mt, ModelType::Rvc) && entry.config.extra.get("rvc_roundtrip").is_some() {
+        return Ok(true);
+    }
+    if let Some((_, cfg)) = retained_community_source(&entry.path) {
+        return Ok(!matches!(mt, ModelType::SoVits) || cfg.is_some());
+    }
+    #[cfg(target_os = "android")]
+    if matches!(mt, ModelType::Rvc) && training_rvc_candidate(&entry) {
+        return tauri::async_runtime::spawn_blocking(move || {
+            crate::models::rvc_training_export::TrainedWeights::open(&entry.path).is_ok()
+        }).await.map_err(|e| format!("EXPORT_COMMUNITY_TASK: {e}"));
+    }
+    Ok(false)
 }
 
-/// Copy retained source weights (and the required SoVITS config) to the selected document tree.
-/// RVC exports the checkpoint alone; NPY remains in the UTAI ZIP, with no Python FAISS build.
+/// Write a community inference PTH and optional NPY for RVC, or retained SoVITS files.
 #[tauri::command]
 pub async fn export_model_community(
     app: tauri::AppHandle,
@@ -390,6 +397,7 @@ pub async fn export_model_community(
     if crate::commands::audition::AUDITION_IN_FLIGHT.load(std::sync::atomic::Ordering::SeqCst) {
         return Err("MODEL_BUSY_AUDITION".to_string());
     }
+    let _task = state.acquire_convert_slot()?;
     // per-row button in the manager ⇒ the registry entry must exist
     let entry = state
         .models
@@ -401,19 +409,29 @@ pub async fn export_model_community(
     if !dest.is_dir() {
         return Err("EXPORT_COMMUNITY_DEST_MISSING".to_string());
     }
-    let (ckpt, cfg) = retained_community_source(&entry.path)
-        .ok_or("EXPORT_COMMUNITY_NO_SOURCE")?;
     let out_name = crate::models::sanitize_file_stem(name.trim());
     if out_name.is_empty() { return Err("TRAINING_NAME_EMPTY".into()); }
+    let retained = retained_community_source(&entry.path);
+    #[cfg(target_os = "android")]
+    if matches!(mt, ModelType::Rvc) {
+        let rebuild = entry.config.extra.get("rvc_roundtrip").is_some();
+        if rebuild || (retained.is_none() && training_rvc_candidate(&entry)) {
+            let files = tauri::async_runtime::spawn_blocking(move || export_rvc_pth(&entry.path, &dest, &out_name, rebuild))
+                .await.map_err(|e| format!("EXPORT_COMMUNITY_TASK: {e}"))??;
+            return if tree { crate::android_files::publish_tree(&app, &dest_dir, files).await } else { Ok(files) };
+        }
+    }
+    let (ckpt, cfg) = retained.ok_or("EXPORT_COMMUNITY_NO_SOURCE")?;
     let mut sources = vec![(ckpt, format!("{out_name}.pth"))];
     match mt {
         ModelType::SoVits => sources.push((cfg.ok_or("EXPORT_COMMUNITY_NO_CONFIG")?, "config.json".into())),
-        // An existing NPY matrix remains available in the UTAI ZIP. Building a community
-        // FAISS .index requires Python and is deliberately omitted from this plain export.
-        ModelType::Rvc => {},
+        ModelType::Rvc => {
+            if let Some(npy) = entry.index_path.filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "npy")) {
+                sources.push((npy, format!("{out_name}.npy")));
+            }
+        },
         _ => return Err("EXPORT_COMMUNITY_UNSUPPORTED".into()),
     }
-    let _task = state.acquire_convert_slot()?;
     let files = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<String>, String> {
         let mut created = Vec::new();
         for (source, leaf) in sources {
@@ -432,6 +450,49 @@ pub async fn export_model_community(
         Ok(created.into_iter().map(|p| p.to_string_lossy().to_string()).collect())
     }).await.map_err(|e| format!("EXPORT_COMMUNITY_TASK: {e}"))??;
     if tree { crate::android_files::publish_tree(&app, &dest_dir, files).await } else { Ok(files) }
+}
+
+#[cfg(target_os = "android")]
+fn training_rvc_candidate(entry: &crate::models::ModelEntry) -> bool {
+    matches!(entry.format, crate::models::ModelFormat::Onnx) && entry.sample_rate == 40_000
+}
+
+#[cfg(target_os = "android")]
+fn export_rvc_pth(onnx: &std::path::Path, dest: &std::path::Path, stem: &str, rebuild: bool) -> Result<Vec<String>, String> {
+    use crate::models::{rvc_roundtrip, rvc_training_export::TrainedWeights};
+    let stock = if rebuild {
+        Some(rvc_roundtrip::validate_if_marked(onnx)
+            .map_err(|e| format!("RVC_PACKAGE_INVALID: {e}"))?.ok_or("EXPORT_COMMUNITY_NO_SOURCE")?)
+    } else { None };
+    let trained = if stock.is_none() {
+        Some(TrainedWeights::open(onnx).map_err(|e| format!("EXPORT_COMMUNITY_NO_SOURCE: {e}"))?)
+    } else { None };
+    let mut created = Vec::new();
+    let result = (|| -> std::io::Result<()> {
+        let mut create = |ext: &str| {
+            let path = dest.join(format!("{stem}.{ext}"));
+            let file = std::fs::OpenOptions::new().create_new(true).write(true).open(&path)?;
+            created.push(path);
+            Ok::<_,std::io::Error>(file)
+        };
+        let pth = create("pth")?;
+        if let Some((sidecar, meta)) = stock {
+            rvc_roundtrip::export_pth(pth, onnx, &sidecar, &meta)?;
+            if !meta["retrieval"].is_null() {
+                let mut npy = create("npy")?;
+                std::io::copy(&mut std::fs::File::open(onnx.with_extension("npy"))?, &mut npy)?;
+                npy.sync_all()?;
+            }
+        } else if let Some(trained) = trained {
+            trained.write(pth)?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        for p in created { let _ = std::fs::remove_file(p); }
+        return Err(format!("EXPORT_COMMUNITY_COPY: {e}"));
+    }
+    Ok(created.into_iter().map(|p| p.to_string_lossy().into_owned()).collect())
 }
 
 /// S167c: the import-retained community source beside the installed ONNX — `<stem>.src.pth`
@@ -533,8 +594,48 @@ fn extract_package(
     use std::io::Read;
     let file = std::fs::File::open(package_path)
         .map_err(|e| format!("PACKAGE_EXTRACT_FAILED: open {package_path}: {e}"))?;
+    let archive_bytes = file.metadata().map_err(|e| e.to_string())?.len();
+    // Leave headroom for legacy SoVITS attachments; strict RVC has a lower cap.
+    const LEGACY_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+    if archive_bytes > LEGACY_LIMIT { return Err("PACKAGE_INVALID: archive too large".into()); }
     let mut archive =
         zip::ZipArchive::new(file).map_err(|e| format!("PACKAGE_INVALID: not a zip: {e}"))?;
+    if archive.len() > 1024 { return Err("PACKAGE_INVALID: too many members".into()); }
+
+    let read_json_member = |archive: &mut zip::ZipArchive<std::fs::File>, key: &str| -> Result<String, String> {
+        let entry = archive.by_name(key).map_err(|e| format!("PACKAGE_INVALID: {key}: {e}"))?;
+        let mut text = String::new();
+        entry.take(65_537).read_to_string(&mut text).map_err(|e| format!("PACKAGE_INVALID: {key}: {e}"))?;
+        if text.len() > 65_536 { return Err(format!("PACKAGE_INVALID: {key} exceeds 64 KiB")); }
+        Ok(text)
+    };
+    let manifest_text = read_json_member(&mut archive, crate::models::PACKAGE_MANIFEST)?;
+    let manifest: serde_json::Value = serde_json::from_str(&manifest_text)
+        .map_err(|e| format!("PACKAGE_INVALID: manifest JSON: {e}"))?;
+    if manifest["format"] != crate::models::PACKAGE_FORMAT {
+        return Err("PACKAGE_INVALID: not a Utai model package".into());
+    }
+    let name = manifest["name"].as_str().unwrap_or("").to_owned();
+    let mt_str = manifest["model_type"].as_str().unwrap_or("").to_owned();
+    let stem = manifest["stem"].as_str().unwrap_or("").to_owned();
+    if name.is_empty() || mt_str.is_empty() || stem.is_empty() || stem.contains(['/', '\\', ':']) || matches!(stem.as_str(), "." | "..") {
+        return Err("PACKAGE_INVALID: invalid name/model_type/stem".into());
+    }
+    #[cfg(target_os = "android")]
+    let caps = if mt_str == "rvc" && archive.index_for_name(&format!("{stem}.json")).is_some() {
+        use crate::models::rvc_roundtrip as rt;
+        let text = read_json_member(&mut archive, &format!("{stem}.json"))?;
+        let claim = text.contains("rvc_roundtrip") || text.contains("rvc_training_origin")
+            || serde_json::from_str::<serde_json::Value>(&text).ok().as_ref().and_then(rt::kind).is_some();
+        if claim {
+            let sidecar = rt::parse_strict_json(&text).map_err(|e| format!("RVC_PACKAGE_INVALID: {e}"))?;
+            rt::check_archive_layout(&mut archive, archive_bytes, &manifest_text, &sidecar, &stem, &name, std::path::Path::new(package_path))
+                .map_err(|e| format!("RVC_PACKAGE_INVALID: {e}"))?;
+            true
+        } else { false }
+    } else { false };
+    #[cfg(not(target_os = "android"))]
+    let caps = false;
 
     // Unique staging dir per invocation so a repeat/concurrent import can't collide.
     let nonce = std::time::SystemTime::now()
@@ -546,20 +647,19 @@ fn extract_package(
     std::fs::create_dir_all(&work)
         .map_err(|e| format!("PACKAGE_EXTRACT_FAILED: create work dir: {e}"))?;
 
-    let mut extract = || -> Result<String, String> {
-        let mut manifest_text = String::new();
+    let mut extract = || -> Result<(), String> {
+        let mut extracted = 0;
+        let mut seen = std::collections::BTreeSet::new();
         for i in 0..archive.len() {
-            let mut entry = archive
+            let entry = archive
                 .by_index(i)
                 .map_err(|e| format!("PACKAGE_EXTRACT_FAILED: entry {i}: {e}"))?;
             let name = entry.name().to_string();
-            if name == crate::models::PACKAGE_MANIFEST {
-                entry
-                    .read_to_string(&mut manifest_text)
-                    .map_err(|e| format!("PACKAGE_EXTRACT_FAILED: read manifest: {e}"))?;
-                continue;
+            if name.contains('\\') || name.contains(':') || entry.enclosed_name().is_none()
+                || entry.encrypted() || entry.is_symlink() || !seen.insert(name.to_lowercase()) {
+                return Err("PACKAGE_INVALID: invalid or duplicate archive member".into());
             }
-            if name.ends_with('/') {
+            if name == crate::models::PACKAGE_MANIFEST || name.ends_with('/') {
                 continue; // directory marker
             }
             // enclosed_name() rejects zip-slip (`..` traversal) — only extract contained paths.
@@ -572,40 +672,19 @@ fn extract_package(
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("PACKAGE_EXTRACT_FAILED: create {}: {e}", parent.display()))?;
             }
-            let mut out = std::fs::File::create(&outpath)
+            let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&outpath)
                 .map_err(|e| format!("PACKAGE_EXTRACT_FAILED: create {}: {e}", outpath.display()))?;
-            std::io::copy(&mut entry, &mut out)
+            let limit = if caps { entry.size().min(LEGACY_LIMIT - extracted) } else { LEGACY_LIMIT - extracted };
+            let written = std::io::copy(&mut entry.take(limit+1), &mut out)
                 .map_err(|e| format!("PACKAGE_EXTRACT_FAILED: extract {}: {e}", outpath.display()))?;
+            if written > limit || (caps && written != limit) { return Err("PACKAGE_INVALID: extracted size mismatch".into()); }
+            extracted += written;
         }
-        Ok(manifest_text)
+        Ok(())
     };
-    let manifest_text = match extract() {
-        Ok(t) => t,
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&work);
-            return Err(e);
-        }
-    };
-
-    let fail = |work: &Path, msg: &str| -> String {
+    if let Err(e) = extract() {
         let _ = std::fs::remove_dir_all(work);
-        msg.to_string()
-    };
-    if manifest_text.is_empty() {
-        return Err(fail(&work, "PACKAGE_INVALID: no utaimodel.json manifest"));
-    }
-    let manifest: serde_json::Value = match serde_json::from_str(&manifest_text) {
-        Ok(v) => v,
-        Err(e) => return Err(fail(&work, &format!("PACKAGE_INVALID: manifest JSON: {e}"))),
-    };
-    if manifest.get("format").and_then(|v| v.as_str()) != Some(crate::models::PACKAGE_FORMAT) {
-        return Err(fail(&work, "PACKAGE_INVALID: not a Utai model package"));
-    }
-    let name = manifest.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let mt_str = manifest.get("model_type").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let stem = manifest.get("stem").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    if name.is_empty() || mt_str.is_empty() || stem.is_empty() {
-        return Err(fail(&work, "PACKAGE_INVALID: manifest missing name/model_type/stem"));
+        return Err(e);
     }
     Ok((work, name, mt_str, stem))
 }

@@ -531,6 +531,15 @@
   white-space: nowrap;
 }
 
+.rm-voice-details { min-width: 0; }
+.rm-voice-details summary { cursor: pointer; }
+.rm-voice-details summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.rm-voice-details dl { margin: 6px 0; display: grid; gap: 4px; }
+.rm-voice-details dl > div { display: grid; gap: 2px; }
+.rm-voice-details dt, .rm-voice-details p { color: var(--text-muted); font-size: var(--font-size-xs); }
+.rm-voice-details dd { margin: 0; overflow-wrap: anywhere; color: var(--text-primary); font-size: var(--font-size-xs); }
+.rm-voice-details p { margin: 6px 0; overflow-wrap: anywhere; }
+
 .rm-voice-item-meta {
   font-size: var(--font-size-xs);
   color: var(--text-muted);

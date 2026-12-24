@@ -14,6 +14,8 @@
 | `scripts/android/` | ARM64 构建、打包检查、签名、备份、设备连接与测试工具 |
 | `docs/` | 公开用户指南、功能范围、构建说明和发布说明 |
 
+Android 声库管理支持 [UTAI RVC 声库包与社区 PTH](UTAI-RVC-PACKAGE.md)。APK 内置的是无权重图模板，不内置声库或训练数据。
+
 ## Android 与上游桌面参考的边界
 
 - Android APK 只使用本地 Rust/Kotlin/Java 训练与推理实现，不携带 Python、PyTorch、桌面运行包或 NSIS 安装器。

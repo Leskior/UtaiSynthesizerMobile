@@ -551,6 +551,7 @@ pub async fn start_rvc_mobile_training(
             let models_dir = app_state.models.models_dir().to_path_buf();
             let g_dir = models_dir.join("training/mobile-rvc-v2/generator");
             let d_dir = models_dir.join("training/mobile-rvc-v2/discriminator");
+            let mut training_closed = false;
             let result = (|| -> Result<(), String> {
                 std::fs::create_dir_all(&checkpoint_dir).map_err(|e| format!("RVC_MOBILE_RUN_DIR_FAILED: {e}"))?;
                 write_mobile_run_manifest(&run_dir, &serde_json::json!({
@@ -601,16 +602,27 @@ pub async fn start_rvc_mobile_training(
                 let export_dir = run_dir.join("export");
                 std::fs::create_dir_all(&export_dir).map_err(|e| format!("RVC_MOBILE_EXPORT_DIR_FAILED: {e}"))?;
                 let output = export_dir.join("model.onnx");
-                let sidecar = serde_json::json!({
+                let mut sidecar = serde_json::json!({
                     "name":model_name, "type":"rvc", "version":"v2", "sample_rate":40000,
                     "features_dim":768, "n_speakers":1, "speakers":{"default":0},
-                    "hop_size":400, "noise":{"rnd_input":[1,192,"T"]},
+                    "hop_size":400, "hop_ms":10, "noise":{"rnd_input":[1,192,"T"],"default_scale":0.66666},
                     "inputs":["phone","phone_lengths","pitch","pitchf","sid","rnd"], "min_frames":12,
-                }).to_string();
+                });
                 let _: serde_json::Value = tauri::async_runtime::block_on(crate::android_training::call_with_timeout(
-                    &app_handle, "exportRvcGenerator", serde_json::json!({"outputPath":output,"sidecarJson":sidecar}),
+                    &app_handle, "exportRvcGenerator", serde_json::json!({"outputPath":output,"sidecarJson":sidecar.to_string()}),
                     std::time::Duration::from_secs(300),
                 ))?;
+                // Export already flushed the paired checkpoint. Free G/D and optimizer
+                // memory before the registry opens its inference preflight session.
+                let _: serde_json::Value = tauri::async_runtime::block_on(crate::android_training::call_with_timeout(
+                    &app_handle, "closeRvcTraining", serde_json::json!({"saveCheckpoint":false}),
+                    std::time::Duration::from_secs(30),
+                ))?;
+                training_closed = true;
+                sidecar["rvc_training_origin"] = crate::models::rvc_roundtrip::training_origin(&output)
+                    .map_err(|e| format!("RVC_MOBILE_EXPORT_METADATA_FAILED: {e}"))?;
+                std::fs::write(output.with_extension("json"), sidecar.to_string())
+                    .map_err(|e| format!("RVC_MOBILE_EXPORT_METADATA_FAILED: {e}"))?;
                 app_state.models.import_file(&model_name, &output, crate::models::ModelType::Rvc,
                     &app_state.app_dir, None, None, None, None, None)
                     .map_err(|e| format!("RVC_MOBILE_MODEL_IMPORT_FAILED: {e}"))?;
@@ -620,10 +632,10 @@ pub async fn start_rvc_mobile_training(
                 Ok(())
             })();
             let cancelled = result.as_ref().err().is_some_and(|error| error == "RVC_MOBILE_CANCELLED");
-            let closed = tauri::async_runtime::block_on(crate::android_training::call_with_timeout::<serde_json::Value>(
+            let closed = if training_closed { Ok(serde_json::Value::Null) } else { tauri::async_runtime::block_on(crate::android_training::call_with_timeout::<serde_json::Value>(
                 &app_handle, "closeRvcTraining", serde_json::json!({"saveCheckpoint":cancelled}),
                 std::time::Duration::from_secs(if cancelled { 120 } else { 30 }),
-            ));
+            )) };
             let result = if cancelled { closed.and(result) } else { result };
             let _ = std::fs::remove_file(&batch_path);
             match result {

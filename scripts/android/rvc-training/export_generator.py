@@ -13,7 +13,7 @@ from utai_train.rvc.losses import kl_loss
 from utai_train.rvc.mel_processing import mel_spectrogram_torch, spec_to_mel_torch
 
 from desktop_fixture import load_export_hparams, prepare_desktop_fixture
-from generator import RVCGenerator, RVCInference
+from generator import RVCGenerator, export_inference_branch
 
 
 def split_relative_head_matmuls(model):
@@ -146,15 +146,8 @@ def main():
     # Export an inference-only branch with the official converter input names.
     # It shares parameter names (model.*) with the training graph so ORT's
     # TrainingSession can later export the updated weights from the same state.
-    inference = RVCInference(generator.model).eval()
     infer_args = (phone, lengths, pitch, pitchf, speaker, noise[0] * 0.66666)
-    torch.onnx.export(inference, infer_args, str(work/'g_inference.onnx'),
-        input_names=['phone', 'phone_lengths', 'pitch', 'pitchf', 'sid', 'rnd'],
-        output_names=['audio'],
-        dynamic_axes={'phone': {1: 'seq_len'}, 'pitch': {1: 'seq_len'},
-                      'pitchf': {1: 'seq_len'}, 'rnd': {2: 'seq_len'},
-                      'audio': {2: 'audio_len'}},
-        opset_version=17, dynamo=False, do_constant_folding=False)
+    export_inference_branch(generator.model, infer_args, work/'g_inference.onnx')
     np.savez(work/'g_batch.npz', **dict(zip(names, (x.detach().numpy() for x in args))),
         phone_lengths=lengths.numpy(), sid=speaker.numpy(),
         rnd=(noise[0] * 0.66666).detach().numpy(), real=real.numpy(),
